@@ -1,0 +1,6 @@
+{
+  "name": "StockLedger",
+  "description": "Central warehouse stock ordering portal for partner stores with real-time fulfillment tracking, XLS/CSV inventory synchronization, and bulk store directory management.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
