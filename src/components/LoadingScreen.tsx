@@ -14,7 +14,7 @@ export function LoadingScreen({ fadingOut }: LoadingScreenProps) {
     >
       <div className="flex flex-col items-center text-center max-w-xs w-full">
         <img
-          src="/assets/favicon.jpeg"
+          src={`${import.meta.env.BASE_URL}assets/favicon.jpeg`}
           alt="Eigertac monitoring STO"
           className="w-16 h-16 rounded-xl object-cover border border-slate-700 shadow-lg mb-4"
         />
