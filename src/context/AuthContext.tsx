@@ -1,10 +1,27 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import {
+  EmailAuthProvider,
+  getAuth,
+  onAuthStateChanged,
+  reauthenticateWithCredential,
+  signInWithEmailAndPassword,
+  signOut,
+  updatePassword,
+  type User,
+} from 'firebase/auth';
+import { initializeApp, getApps, getApp } from 'firebase/app';
 
-interface AdminStatusResponse {
-  configured: boolean;
-  envOverride: boolean;
-  authenticated: boolean;
-}
+const firebaseConfig = {
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
+  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
+  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
+  appId: import.meta.env.VITE_FIREBASE_APP_ID,
+};
+
+const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
+const auth = getAuth(app);
 
 interface AuthActionResult {
   ok: boolean;
@@ -18,149 +35,102 @@ interface AuthContextValue {
   loading: boolean;
   refreshStatus: () => Promise<void>;
   setupAdmin: (password: string) => Promise<AuthActionResult>;
-  login: (password: string) => Promise<AuthActionResult>;
+  login: (email: string, password: string) => Promise<AuthActionResult>;
   logout: () => Promise<void>;
   changePassword: (currentPassword: string, newPassword: string) => Promise<AuthActionResult>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+function mapFirebaseAuthError(err: unknown): string {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: unknown }).code)
+      : '';
+
+  switch (code) {
+    case 'auth/invalid-email':
+      return 'Format email admin tidak valid.';
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+    case 'auth/user-not-found':
+      return 'Email atau password admin salah.';
+    case 'auth/too-many-requests':
+      return 'Terlalu banyak percobaan login. Coba lagi beberapa saat.';
+    case 'auth/network-request-failed':
+      return 'Koneksi jaringan ke Firebase gagal.';
+    case 'auth/weak-password':
+      return 'Password baru minimal 6 karakter.';
+    case 'auth/requires-recent-login':
+      return 'Sesi terlalu lama. Silakan logout lalu login ulang.';
+    default:
+      return err instanceof Error ? err.message : 'Autentikasi Firebase gagal.';
+  }
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  // Held strictly in React memory — never written to localStorage or sessionStorage.
-  const [token, setToken] = useState<string | null>(null);
-  const [configured, setConfigured] = useState(false);
-  const [envOverride, setEnvOverride] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const isAdmin = token !== null;
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+      setUser(currentUser);
+      setLoading(false);
+    });
+    return () => unsubscribe();
+  }, []);
+
+  const isAdmin = user !== null;
 
   const refreshStatus = useCallback(async () => {
-    try {
-      const headers: Record<string, string> = {};
-      if (token) {
-        headers.Authorization = `Bearer ${token}`;
-      }
-      const res = await fetch('/api/admin/status', { headers });
-      if (!res.ok) {
-        setLoading(false);
-        return;
-      }
-      const data = (await res.json()) as AdminStatusResponse;
-      setConfigured(Boolean(data.configured));
-      setEnvOverride(Boolean(data.envOverride));
-      if (token && !data.authenticated) {
-        setToken(null);
-      }
-    } catch {
-      // Keep current state if server is temporarily unreachable
-    } finally {
-      setLoading(false);
-    }
-  }, [token]);
-
-  useEffect(() => {
-    void refreshStatus();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    setUser(auth.currentUser);
+    setLoading(false);
   }, []);
 
-  const setupAdmin = useCallback(async (password: string): Promise<AuthActionResult> => {
-    try {
-      const res = await fetch('/api/admin/setup', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password }),
-      });
-      const data = (await res.json()) as {
-        token?: string;
-        configured?: boolean;
-        envOverride?: boolean;
-        error?: string;
-      };
-      if (!res.ok || !data.token) {
-        return { ok: false, error: data.error || 'Could not set up admin password.' };
-      }
-      setToken(data.token);
-      setConfigured(true);
-      setEnvOverride(Boolean(data.envOverride));
-      return { ok: true };
-    } catch {
-      return { ok: false, error: 'Unable to reach server. Try again.' };
-    }
+  const setupAdmin = useCallback(async (): Promise<AuthActionResult> => {
+    return {
+      ok: false,
+      error: 'Akun admin dibuat melalui Firebase Console → Authentication → Users.',
+    };
   }, []);
 
-  const login = useCallback(async (password: string): Promise<AuthActionResult> => {
+  const login = useCallback(async (email: string, password: string): Promise<AuthActionResult> => {
     try {
-      const res = await fetch('/api/admin/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password }),
-      });
-      const data = (await res.json()) as {
-        token?: string;
-        configured?: boolean;
-        envOverride?: boolean;
-        error?: string;
-      };
-      if (!res.ok || !data.token) {
-        return { ok: false, error: data.error || 'Sign-in failed.' };
-      }
-      setToken(data.token);
-      setConfigured(true);
-      setEnvOverride(Boolean(data.envOverride));
+      await signInWithEmailAndPassword(auth, email.trim(), password);
       return { ok: true };
-    } catch {
-      return { ok: false, error: 'Unable to reach server. Try again.' };
+    } catch (err) {
+      return { ok: false, error: mapFirebaseAuthError(err) };
     }
   }, []);
 
   const logout = useCallback(async () => {
-    const current = token;
-    setToken(null);
-    if (current) {
-      try {
-        await fetch('/api/admin/logout', {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${current}` },
-        });
-      } catch {
-        // Session cleared locally in memory regardless
-      }
-    }
-  }, [token]);
+    await signOut(auth);
+  }, []);
 
   const changePassword = useCallback(
     async (currentPassword: string, newPassword: string): Promise<AuthActionResult> => {
-      if (!token) {
+      const currentUser = auth.currentUser;
+      if (!currentUser || !currentUser.email) {
         return { ok: false, error: 'Admin sign-in required.' };
       }
       try {
-        const res = await fetch('/api/admin/change-password', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({ currentPassword, newPassword }),
-        });
-        const data = (await res.json()) as { token?: string; error?: string };
-        if (!res.ok || !data.token) {
-          return { ok: false, error: data.error || 'Could not update password.' };
-        }
-        setToken(data.token);
+        const credential = EmailAuthProvider.credential(currentUser.email, currentPassword);
+        await reauthenticateWithCredential(currentUser, credential);
+        await updatePassword(currentUser, newPassword);
         return { ok: true };
-      } catch {
-        return { ok: false, error: 'Unable to reach server. Try again.' };
+      } catch (err) {
+        return { ok: false, error: mapFirebaseAuthError(err) };
       }
     },
-    [token]
+    []
   );
 
   return (
     <AuthContext.Provider
       value={{
         isAdmin,
-        configured,
-        envOverride,
+        configured: true,
+        envOverride: false,
         loading,
         refreshStatus,
         setupAdmin,
