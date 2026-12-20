@@ -182,4 +182,109 @@ export function Layout({ activeSection, onNavigate, onAdminSignOut, children }: 
               onAdminSignOut();
               setMobileOpen(false);
             }}
-            className="w-full flex items-center justify-center gap-2
+            className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-slate-200 bg-slate-800 hover:bg-slate-700 rounded-md transition-colors cursor-pointer"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            Lock Admin / Sign Out
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => handleNavClick('overview')}
+            className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-slate-200 bg-slate-800 hover:bg-slate-700 rounded-md transition-colors cursor-pointer"
+          >
+            <Lock className="w-3.5 h-3.5" />
+            Admin Sign In
+          </button>
+        )}
+        <div className="px-1">
+          <p className="text-xs font-medium text-slate-200 truncate">{settings.warehouseName}</p>
+          <p className="text-xs text-slate-500 mt-0.5 font-mono truncate">{settings.warehouseCode}</p>
+        </div>
+        <div className="px-1 pt-2.5 border-t border-slate-800/80">
+          <p className="text-[11px] leading-snug text-slate-400">
+            owner, published, and monitoring by Nadhif
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="min-h-screen flex bg-[#f7f8fa] text-slate-900">
+      {/* Desktop Sidebar */}
+      <aside className="hidden lg:block w-64 shrink-0 sticky top-0 h-screen no-print">
+        {sidebarContent}
+      </aside>
+
+      {/* Mobile Drawer */}
+      {mobileOpen && (
+        <div className="fixed inset-0 z-40 lg:hidden no-print">
+          <div
+            className="fixed inset-0 bg-slate-950/50 animate-backdrop-enter"
+            onClick={() => setMobileOpen(false)}
+            aria-hidden="true"
+          />
+          <aside className="fixed inset-y-0 left-0 w-64 z-50 shadow-xl animate-drawer-enter">
+            {sidebarContent}
+          </aside>
+        </div>
+      )}
+
+      {/* Main Content Area */}
+      <div className="flex-1 flex flex-col min-w-0">
+        <header className="sticky top-0 z-30 h-16 bg-white border-b border-slate-200 px-4 sm:px-8 flex items-center justify-between gap-4 no-print">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileOpen(true)}
+              className="lg:hidden p-2 -ml-2 text-slate-600 hover:text-slate-900 cursor-pointer"
+              aria-label="Open navigation menu"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <div className="flex items-center gap-2 text-sm min-w-0">
+              <span className="text-slate-500 hidden sm:inline whitespace-nowrap shrink-0">
+                Warehouse
+              </span>
+              <span className="text-slate-300 hidden sm:inline" aria-hidden="true">
+                /
+              </span>
+              <h1
+                key={activeSection}
+                className="font-semibold text-slate-900 truncate animate-title-enter"
+              >
+                {SECTION_TITLES[activeSection]}
+              </h1>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5 shrink-0">
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={handleQuickCsvExport}
+                className="hidden sm:inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Export CSV
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onNavigate('portal')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-blue-700 rounded-md hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-1"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              New Order
+            </button>
+          </div>
+        </header>
+
+        <main className="flex-1 px-4 sm:px-8 py-6 max-w-[1440px] w-full mx-auto">
+          {children}
+        </main>
+      </div>
+    </div>
+  );
+}
