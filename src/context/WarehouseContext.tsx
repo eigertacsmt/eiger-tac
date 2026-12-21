@@ -1085,3 +1085,533 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
 
         const erasedRecord: ErasedOrderRecord = {
           id: makeId('del'),
+          erasedAt: now,
+          erasedBy: 'Warehouse Admin',
+          reason: cleanedReason,
+          stockRestored: doRestore && stockChanged,
+          order: currentOrder,
+        };
+
+        const autoLog = stockChanged
+          ? createAutoCsvEntry(nextInventory, prev.settings, 'Auto-CSV (Stock Adjustment)')
+          : null;
+
+        return {
+          ...prev,
+          orders: prev.orders.filter((o) => o.id !== orderId),
+          erasedOrders: [erasedRecord, ...prev.erasedOrders].slice(0, 200),
+          inventory: nextInventory,
+          exportLogs: autoLog ? [autoLog, ...prev.exportLogs].slice(0, 20) : prev.exportLogs,
+          lastSyncedAt: now,
+        };
+      });
+
+      deleteOrderFromCloud(orderId).catch((err) => console.error('[Firestore] eraseOrder:', err));
+      if (restoredInventory.length > 0) {
+        syncInventoryBatchToCloud(restoredInventory).catch((err) =>
+          console.error('[Firestore] eraseOrder restore:', err)
+        );
+      }
+
+      notify(
+        `Erased ${target.orderNumber}`,
+        shouldRestore
+          ? 'Saved to History Erased and stock restored.'
+          : 'Saved to History Erased.',
+        'info'
+      );
+      return true;
+    },
+    [state.orders, createAutoCsvEntry, notify]
+  );
+
+  const eraseAllOrders = useCallback(
+    (reason: string, restoreStock: boolean): number => {
+      const cleanedReason = reason.trim();
+      if (!cleanedReason) {
+        notify('Reason required', 'Enter a reason before erasing order history.', 'warning');
+        return 0;
+      }
+
+      const ordersToErase = state.orders;
+      const count = ordersToErase.length;
+      if (count === 0) return 0;
+
+      const now = new Date().toISOString();
+      const restoredInventory: InventoryItem[] = [];
+
+      setState((prev) => {
+        if (prev.orders.length === 0) return prev;
+
+        const restoreBySku = new Map<string, number>();
+        if (restoreStock) {
+          for (const ord of prev.orders) {
+            if (ord.stockDeducted && ord.status !== 'Declined' && ord.status !== 'Cancelled') {
+              for (const item of ord.items) {
+                const key = item.sku.toUpperCase();
+                restoreBySku.set(key, (restoreBySku.get(key) || 0) + item.qty);
+              }
+            }
+          }
+        }
+
+        let stockChanged = false;
+        const nextInventory =
+          restoreBySku.size > 0
+            ? prev.inventory.map((inv) => {
+                const delta = restoreBySku.get(inv.sku.toUpperCase());
+                if (!delta) return inv;
+                stockChanged = true;
+                const restored = { ...inv, stockQty: inv.stockQty + delta, updatedAt: now };
+                restoredInventory.push(restored);
+                return restored;
+              })
+            : prev.inventory;
+
+        const existingSkus = new Set(prev.inventory.map((inv) => inv.sku.toUpperCase()));
+        const archivedRecords: ErasedOrderRecord[] = prev.orders.map((ord) => {
+          const canRestoreOrder =
+            restoreStock &&
+            ord.stockDeducted &&
+            ord.status !== 'Declined' &&
+            ord.status !== 'Cancelled' &&
+            ord.items.some((item) => existingSkus.has(item.sku.toUpperCase()));
+          return {
+            id: makeId('del'),
+            erasedAt: now,
+            erasedBy: 'Warehouse Admin',
+            reason: cleanedReason,
+            stockRestored: canRestoreOrder,
+            order: ord,
+          };
+        });
+
+        const autoLog = stockChanged
+          ? createAutoCsvEntry(nextInventory, prev.settings, 'Auto-CSV (Stock Adjustment)')
+          : null;
+
+        return {
+          ...prev,
+          orders: [],
+          erasedOrders: [...archivedRecords, ...prev.erasedOrders].slice(0, 200),
+          inventory: nextInventory,
+          exportLogs: autoLog ? [autoLog, ...prev.exportLogs].slice(0, 20) : prev.exportLogs,
+          lastSyncedAt: now,
+        };
+      });
+
+      Promise.all(ordersToErase.map((o) => deleteOrderFromCloud(o.id))).catch((err) =>
+        console.error('[Firestore] eraseAllOrders:', err)
+      );
+      if (restoredInventory.length > 0) {
+        syncInventoryBatchToCloud(restoredInventory).catch((err) =>
+          console.error('[Firestore] eraseAllOrders restore:', err)
+        );
+      }
+
+      notify(`Erased ${count} orders`, 'Archived to History Erased.', 'info');
+      return count;
+    },
+    [state.orders, createAutoCsvEntry, notify]
+  );
+
+  const restoreErasedOrder = useCallback(
+    (erasedId: string): boolean => {
+      const record = state.erasedOrders.find((r) => r.id === erasedId);
+      if (!record) return false;
+      const now = new Date().toISOString();
+      const restoredOrder: StockOrder = { ...record.order, updatedAt: now };
+
+      setState((prev) => ({
+        ...prev,
+        orders: [restoredOrder, ...prev.orders],
+        erasedOrders: prev.erasedOrders.filter((r) => r.id !== erasedId),
+        lastSyncedAt: now,
+      }));
+
+      saveOrderToCloud(restoredOrder).catch((err) =>
+        console.error('[Firestore] restoreErasedOrder:', err)
+      );
+      notify(`Restored ${restoredOrder.orderNumber}`, undefined, 'success');
+      return true;
+    },
+    [state.erasedOrders, notify]
+  );
+
+  const permanentlyDeleteErasedRecord = useCallback(
+    (
+      erasedId: string,
+      proof: { imageDataUrl: string; imageName: string; managerNote: string }
+    ): boolean => {
+      const record = state.erasedOrders.find((r) => r.id === erasedId);
+      if (!record) return false;
+      const now = new Date().toISOString();
+      const logEntry: ErasedDeletionLog = {
+        id: makeId('dlog'),
+        deletedAt: now,
+        orderNumber: record.order.orderNumber,
+        storeName: record.order.storeName,
+        storeCode: record.order.storeCode,
+        totalValue: record.order.totalValue,
+        totalUnits: record.order.totalUnits,
+        erasedReason: record.reason,
+        managerNote: proof.managerNote,
+        proofImageName: proof.imageName,
+        proofImageDataUrl: proof.imageDataUrl,
+      };
+      setState((prev) => ({
+        ...prev,
+        erasedOrders: prev.erasedOrders.filter((r) => r.id !== erasedId),
+        erasedDeletionLogs: [logEntry, ...prev.erasedDeletionLogs].slice(0, 200),
+        lastSyncedAt: now,
+      }));
+      notify('Permanently deleted', record.order.orderNumber, 'info');
+      return true;
+    },
+    [state.erasedOrders, notify]
+  );
+
+  // Inventory mutations
+  const upsertInventoryItem = useCallback(
+    (item: Omit<InventoryItem, 'id' | 'updatedAt'> & { id?: string }) => {
+      const now = new Date().toISOString();
+      const id = item.id || makeId('sku');
+      const nextItem: InventoryItem = { ...item, id, updatedAt: now };
+
+      setState((prev) => {
+        const exists = prev.inventory.some((i) => i.id === id);
+        const nextInventory = exists
+          ? prev.inventory.map((i) => (i.id === id ? nextItem : i))
+          : [nextItem, ...prev.inventory];
+        return { ...prev, inventory: nextInventory, lastSyncedAt: now };
+      });
+
+      saveInventoryItemToCloud(nextItem).catch((err) =>
+        console.error('[Firestore] upsertInventoryItem:', err)
+      );
+      notify(item.id ? 'SKU updated' : 'SKU added', nextItem.sku, 'success');
+    },
+    [notify]
+  );
+
+  const adjustStockQty = useCallback((itemId: string, newQty: number) => {
+    const now = new Date().toISOString();
+    const clamped = Math.max(0, Math.floor(Number(newQty) || 0));
+    let updatedItemRef: InventoryItem | null = null;
+
+    setState((prev) => ({
+      ...prev,
+      inventory: prev.inventory.map((inv) => {
+        if (inv.id !== itemId) return inv;
+        const updated = { ...inv, stockQty: clamped, updatedAt: now };
+        updatedItemRef = updated;
+        return updated;
+      }),
+      lastSyncedAt: now,
+    }));
+
+    if (updatedItemRef) {
+      saveInventoryItemToCloud(updatedItemRef).catch((err) =>
+        console.error('[Firestore] adjustStockQty:', err)
+      );
+    }
+  }, []);
+
+  const deleteInventoryItem = useCallback(
+    (itemId: string) => {
+      const now = new Date().toISOString();
+      setState((prev) => ({
+        ...prev,
+        inventory: prev.inventory.filter((i) => i.id !== itemId),
+        lastSyncedAt: now,
+      }));
+      deleteInventoryItemFromCloud(itemId).catch((err) =>
+        console.error('[Firestore] deleteInventoryItem:', err)
+      );
+      notify('SKU removed', undefined, 'info');
+    },
+    [notify]
+  );
+
+  const clearAllInventory = useCallback(() => {
+    const now = new Date().toISOString();
+    setState((prev) => ({ ...prev, inventory: [], lastSyncedAt: now }));
+    notify('Inventory cleared locally', undefined, 'warning');
+  }, [notify]);
+
+  const applyInventoryImport = useCallback(
+    (rows: InventoryImportRow[], mode: 'merge' | 'replace') => {
+      const now = new Date().toISOString();
+      let finalInventory: InventoryItem[] = [];
+
+      setState((prev) => {
+        const bySku = new Map<string, InventoryItem>();
+        if (mode === 'merge') {
+          for (const item of prev.inventory) {
+            bySku.set(item.sku.trim().toUpperCase(), item);
+          }
+        }
+        for (const row of rows) {
+          const key = row.sku.trim().toUpperCase();
+          if (!key) continue;
+          const existing = bySku.get(key);
+          bySku.set(key, {
+            id: existing?.id || makeId('sku'),
+            sku: row.sku.trim(),
+            name: row.name.trim(),
+            category: row.category.trim() || existing?.category || 'General',
+            unit: row.unit.trim() || existing?.unit || 'pcs',
+            stockQty: Math.max(0, Math.floor(Number(row.stockQty) || 0)),
+            reorderLevel: Math.max(
+              0,
+              Math.floor(Number(row.reorderLevel) || existing?.reorderLevel || 0)
+            ),
+            unitPrice: Math.max(0, Number(row.unitPrice) || existing?.unitPrice || 0),
+            binLocation: row.binLocation?.trim() || existing?.binLocation || '',
+            updatedAt: now,
+          });
+        }
+        finalInventory = Array.from(bySku.values());
+        const autoLog = createAutoCsvEntry(
+          finalInventory,
+          prev.settings,
+          'Auto-CSV (Inventory Upload)'
+        );
+        return {
+          ...prev,
+          inventory: finalInventory,
+          exportLogs: autoLog ? [autoLog, ...prev.exportLogs].slice(0, 20) : prev.exportLogs,
+          lastSyncedAt: now,
+        };
+      });
+
+      syncInventoryBatchToCloud(finalInventory)
+        .then(() => {
+          notify('Inventory synced to Firestore', `${finalInventory.length} SKUs updated.`, 'success');
+        })
+        .catch((err) => {
+          console.error('[Firestore] applyInventoryImport:', err);
+          notify('Firestore sync failed', 'Cek login admin & rules.', 'error');
+        });
+    },
+    [createAutoCsvEntry, notify]
+  );
+
+  // Stores mutations
+  const upsertStore = useCallback(
+    (store: Omit<StoreBranch, 'id' | 'createdAt'> & { id?: string }): StoreBranch | null => {
+      const now = new Date().toISOString();
+      const id = store.id || makeId('str');
+      const nextStore: StoreBranch = { ...store, id, createdAt: now };
+      setState((prev) => {
+        const exists = prev.stores.some((s) => s.id === id);
+        return {
+          ...prev,
+          stores: exists
+            ? prev.stores.map((s) => (s.id === id ? nextStore : s))
+            : [nextStore, ...prev.stores],
+          activeStoreId: prev.activeStoreId || id,
+          lastSyncedAt: now,
+        };
+      });
+      saveStoreToCloud(nextStore).catch((err) => console.error('[Firestore] upsertStore:', err));
+      notify(store.id ? 'Store updated' : 'Store added', nextStore.name, 'success');
+      return nextStore;
+    },
+    [notify]
+  );
+
+  const deleteStore = useCallback((storeId: string) => {
+    setState((prev) => ({
+      ...prev,
+      stores: prev.stores.filter((s) => s.id !== storeId),
+      lastSyncedAt: new Date().toISOString(),
+    }));
+    deleteStoreFromCloud(storeId).catch((err) => console.error('[Firestore] deleteStore:', err));
+  }, []);
+
+  const clearAllStores = useCallback(() => {
+    setState((prev) => {
+      const ids = prev.stores.map((s) => s.id);
+      if (ids.length > 0) {
+        Promise.all(ids.map((id) => deleteStoreFromCloud(id))).catch((err) =>
+          console.error('[Firestore] clearAllStores:', err)
+        );
+      }
+      return { ...prev, stores: [], lastSyncedAt: new Date().toISOString() };
+    });
+  }, []);
+
+  const applyStoreImport = useCallback(
+    (rows: StoreImportRow[], mode: 'merge' | 'replace') => {
+      const now = new Date().toISOString();
+      let finalStores: StoreBranch[] = [];
+      setState((prev) => {
+        const byCode = new Map<string, StoreBranch>();
+        if (mode === 'merge') {
+          for (const s of prev.stores) byCode.set(s.code.trim().toUpperCase(), s);
+        }
+        for (const r of rows) {
+          const key = r.code.trim().toUpperCase();
+          if (!key) continue;
+          const existing = byCode.get(key);
+          byCode.set(key, {
+            id: existing?.id || makeId('str'),
+            code: r.code.trim(),
+            name: r.name.trim(),
+            region: r.region.trim() || 'General',
+            contactName: r.contactName?.trim() || '',
+            email: r.email?.trim() || existing?.email || '',
+            phone: r.phone?.trim() || '',
+            address: r.address?.trim() || '',
+            status: r.status || 'Active',
+            createdAt: existing?.createdAt || now,
+          });
+        }
+        finalStores = Array.from(byCode.values());
+        return {
+          ...prev,
+          stores: finalStores,
+          activeStoreId: finalStores[0]?.id || '',
+          lastSyncedAt: now,
+        };
+      });
+      syncStoresBatchToCloud(finalStores)
+        .then(() => {
+          notify('Stores synced to Firestore', `${finalStores.length} stores updated.`, 'success');
+        })
+        .catch((err) => {
+          console.error('[Firestore] applyStoreImport:', err);
+          notify('Stores sync failed', 'Cek login admin & rules.', 'error');
+        });
+    },
+    [notify]
+  );
+
+  // WhatsApp notifications
+  const queueStockBroadcast = useCallback(
+    (storeIds: string[], skus: string[], heading?: string): number => {
+      const now = new Date().toISOString();
+      const targetStores = state.stores.filter((s) => storeIds.includes(s.id));
+      const targetItems = state.inventory.filter((i) => skus.includes(i.sku));
+      if (targetStores.length === 0 || targetItems.length === 0) return 0;
+
+      const created: WhatsAppNotification[] = targetStores.map((store) => ({
+        id: makeId('wa'),
+        kind: 'stock_availability',
+        recipientLabel: `${store.name} (${store.code})`,
+        recipientPhone: store.phone || '',
+        storeId: store.id,
+        subject: heading || `Stock update for ${store.name}`,
+        message: formatStockAvailabilityMessage(targetItems, state.settings, heading),
+        status: 'Pending',
+        createdAt: now,
+      }));
+
+      setState((prev) => ({
+        ...prev,
+        notifications: [...created, ...prev.notifications].slice(0, 60),
+        lastSyncedAt: now,
+      }));
+      notify('Broadcast queued', `${created.length} WhatsApp alerts`, 'success');
+      return created.length;
+    },
+    [state.inventory, state.settings, state.stores, notify]
+  );
+
+  const updateNotificationMessage = useCallback((id: string, message: string) => {
+    setState((prev) => ({
+      ...prev,
+      notifications: prev.notifications.map((n) => (n.id === id ? { ...n, message } : n)),
+    }));
+  }, []);
+
+  const markNotificationSent = useCallback((id: string) => {
+    setState((prev) => ({
+      ...prev,
+      notifications: prev.notifications.map((n) =>
+        n.id === id ? { ...n, status: 'Sent', sentAt: new Date().toISOString() } : n
+      ),
+    }));
+  }, []);
+
+  const deleteNotification = useCallback((id: string) => {
+    setState((prev) => ({
+      ...prev,
+      notifications: prev.notifications.filter((n) => n.id !== id),
+    }));
+  }, []);
+
+  const clearAllNotifications = useCallback(() => {
+    setState((prev) => ({ ...prev, notifications: [] }));
+  }, []);
+
+  const updateSettings = useCallback((patch: Partial<WarehouseSettings>) => {
+    setState((prev) => ({
+      ...prev,
+      settings: { ...prev.settings, ...patch },
+      lastSyncedAt: new Date().toISOString(),
+    }));
+  }, []);
+
+  const resetDemoData = useCallback(() => {
+    const fresh = buildInitialState();
+    localStorage.removeItem(STORAGE_KEY);
+    setState(fresh);
+    if (!hasSeededCloudRef.current) {
+      syncInventoryBatchToCloud(fresh.inventory).catch(console.error);
+      syncStoresBatchToCloud(fresh.stores).catch(console.error);
+    }
+    notify('Reset to seed data', undefined, 'info');
+  }, [notify]);
+
+  return (
+    <WarehouseContext.Provider
+      value={{
+        ...state,
+        toasts,
+        setActiveStoreId,
+        dismissToast,
+        notify,
+        placeOrder,
+        updateOrderStatus,
+        reviewOrderEvidence,
+        replaceOrderEvidence,
+        updateOrderItemQuantities,
+        updateOrderNumber,
+        eraseOrder,
+        eraseAllOrders,
+        restoreErasedOrder,
+        permanentlyDeleteErasedRecord,
+        upsertInventoryItem,
+        adjustStockQty,
+        deleteInventoryItem,
+        clearAllInventory,
+        applyInventoryImport,
+        recordExportLog,
+        downloadExportLogCsv,
+        upsertStore,
+        deleteStore,
+        clearAllStores,
+        applyStoreImport,
+        queueStockBroadcast,
+        updateNotificationMessage,
+        markNotificationSent,
+        deleteNotification,
+        clearAllNotifications,
+        updateSettings,
+        resetDemoData,
+      }}
+    >
+      {children}
+    </WarehouseContext.Provider>
+  );
+}
+
+export function useWarehouse(): WarehouseContextValue {
+  const ctx = useContext(WarehouseContext);
+  if (!ctx) {
+    throw new Error('useWarehouse must be used inside WarehouseProvider');
+  }
+  return ctx;
+}
