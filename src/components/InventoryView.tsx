@@ -425,13 +425,4 @@ export function InventoryView({ onNotifyStores }: InventoryViewProps) {
           />
         </div>
 
-        <div className="inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg self-start sm:self-auto">
-          {(
-            [
-              { id: 'all', label: `All (${inventory.length})` },
-              {
-                id: 'low',
-                label: `Low Stock (${inventory.filter(isLowStockItem).length})`,
-              },
-              {
-                id:
+        <div className="inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg self-start sm
