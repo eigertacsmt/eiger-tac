@@ -7,12 +7,16 @@ import {
   Trash2,
   Send,
   AlertCircle,
+  RefreshCw,
 } from 'lucide-react';
-import { NavSection, WhatsAppNotificationKind } from '../types';
+import { NavSection, RequestType, WhatsAppNotificationKind } from '../types';
 import { useWarehouse } from '../context/WarehouseContext';
 import {
   buildWhatsAppUrl,
   copyTextToClipboard,
+  formatNewOrderWhatsAppMessage,
+  formatOrderStatusWhatsAppMessage,
+  formatQtyAdjustmentWhatsAppMessage,
   formatStockAvailabilityMessage,
   normalizeWhatsAppNumber,
 } from '../utils/whatsapp';
@@ -37,12 +41,35 @@ const KIND_LABELS: Record<WhatsAppNotificationKind, string> = {
   stock_availability: 'Stock Availability (Store)',
 };
 
+function detectOrderType(
+  subject: string,
+  message: string,
+  explicitType?: RequestType
+): RequestType | null {
+  if (explicitType === 'RETUR' || explicitType === 'EA') return explicitType;
+  const hay = `${subject}\n${message}`.toUpperCase();
+  if (hay.includes('[RETUR]') || hay.includes('REQUEST TYPE: RETUR') || hay.includes('RETURN ORDER')) {
+    return 'RETUR';
+  }
+  if (hay.includes('[EA]') || hay.includes('REQUEST TYPE: EA') || hay.includes('STOCK ORDER')) {
+    return 'EA';
+  }
+  return null;
+}
+
+function getRequestBadgeClass(type: RequestType): string {
+  return type === 'RETUR'
+    ? 'bg-rose-50 text-rose-700 border-rose-200'
+    : 'bg-amber-50 text-amber-800 border-amber-200';
+}
+
 export function WhatsAppAlertsView({
   initialTab = 'queue',
   onNavigate,
 }: WhatsAppAlertsViewProps) {
   const {
     notifications,
+    orders,
     stores,
     inventory,
     settings,
@@ -57,6 +84,7 @@ export function WhatsAppAlertsView({
   const [tab, setTab] = useState<'queue' | 'broadcast'>(initialTab);
   const [statusFilter, setStatusFilter] = useState<'All' | 'Pending' | 'Sent'>('All');
   const [kindFilter, setKindFilter] = useState<'All' | WhatsAppNotificationKind>('All');
+  const [requestTypeFilter, setRequestTypeFilter] = useState<'All' | RequestType>('All');
   const [queueDateRange, setQueueDateRange] = useState<DateRangeValue>(DEFAULT_DATE_RANGE);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [queuePage, setQueuePage] = useState(1);
@@ -72,14 +100,72 @@ export function WhatsAppAlertsView({
   );
   const [broadcastHeading, setBroadcastHeading] = useState('Warehouse Stock Availability Update');
 
+  const getAlertRequestType = (alert: (typeof notifications)[number]): RequestType | null => {
+    const explicit = (alert as { requestType?: RequestType }).requestType;
+    const detected = detectOrderType(alert.subject, alert.message, explicit);
+    if (detected) return detected;
+
+    const matchedOrder = orders.find(
+      (o) => alert.subject.includes(o.orderNumber) || alert.message.includes(o.orderNumber)
+    );
+    return matchedOrder ? (matchedOrder.requestType === 'RETUR' ? 'RETUR' : 'EA') : null;
+  };
+
+  const findMatchingOrder = (alert: (typeof notifications)[number]) =>
+    orders.find(
+      (o) => alert.subject.includes(o.orderNumber) || alert.message.includes(o.orderNumber)
+    );
+
+  const handleRefreshAlertTemplate = (alert: (typeof notifications)[number]) => {
+    const matchedOrder = findMatchingOrder(alert);
+    if (!matchedOrder) {
+      notify('Order not found', 'Could not match order number for this alert.', 'warning');
+      return;
+    }
+
+    let nextMessage = alert.message;
+    if (alert.kind === 'new_order') {
+      nextMessage = formatNewOrderWhatsAppMessage(matchedOrder, settings);
+    } else if (alert.kind === 'order_status') {
+      nextMessage = formatOrderStatusWhatsAppMessage(matchedOrder, settings);
+    } else if (alert.kind === 'qty_adjusted') {
+      const adjusted = matchedOrder.items
+        .filter((i) => i.originalQty !== undefined && i.originalQty !== i.qty)
+        .map((i) => ({
+          sku: i.sku,
+          name: i.name,
+          previousQty: i.originalQty ?? i.qty,
+          newQty: i.qty,
+        }));
+      nextMessage = formatQtyAdjustmentWhatsAppMessage(
+        matchedOrder,
+        adjusted,
+        matchedOrder.qtyChangeReason || 'Adjusted by warehouse',
+        settings
+      );
+    } else {
+      return;
+    }
+
+    updateNotificationMessage(alert.id, nextMessage);
+    notify(
+      'Alert refreshed',
+      `Updated to ${matchedOrder.requestType === 'RETUR' ? 'RETUR' : 'EA'} format.`,
+      'success'
+    );
+  };
+
   const filteredNotifications = useMemo(() => {
     return notifications.filter((n) => {
       if (statusFilter !== 'All' && n.status !== statusFilter) return false;
       if (kindFilter !== 'All' && n.kind !== kindFilter) return false;
+      if (requestTypeFilter !== 'All' && getAlertRequestType(n) !== requestTypeFilter) {
+        return false;
+      }
       if (!matchesDateRange(n.createdAt, queueDateRange)) return false;
       return true;
     });
-  }, [notifications, statusFilter, kindFilter, queueDateRange]);
+  }, [notifications, statusFilter, kindFilter, requestTypeFilter, queueDateRange, orders]);
 
   const totalQueuePages = Math.max(1, Math.ceil(filteredNotifications.length / queuePageSize));
   const safeQueuePage = Math.min(queuePage, totalQueuePages);
@@ -149,7 +235,7 @@ export function WhatsAppAlertsView({
         <div>
           <h2 className="text-lg font-semibold text-slate-900">WhatsApp Alerts</h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Pre-filled WhatsApp alerts for new warehouse orders and partner store stock availability.
+            Pre-filled WhatsApp alerts for EA and RETUR warehouse orders and partner store stock availability.
           </p>
         </div>
 
@@ -224,6 +310,25 @@ export function WhatsAppAlertsView({
                   </button>
                 ))}
               </div>
+              <div className="inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-md">
+                {(['All', 'EA', 'RETUR'] as const).map((rt) => (
+                  <button
+                    key={rt}
+                    type="button"
+                    onClick={() => {
+                      setRequestTypeFilter(rt);
+                      setQueuePage(1);
+                    }}
+                    className={`px-2.5 py-1 text-xs font-medium rounded transition-colors cursor-pointer ${
+                      requestTypeFilter === rt
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {rt}
+                  </button>
+                ))}
+              </div>
               <select
                 value={kindFilter}
                 onChange={(e) => {
@@ -281,6 +386,10 @@ export function WhatsAppAlertsView({
               {visibleNotifications.map((alert) => {
                 const digits = normalizeWhatsAppNumber(alert.recipientPhone);
                 const waUrl = buildWhatsAppUrl(alert.recipientPhone, alert.message);
+                const reqType = getAlertRequestType(alert);
+                const canRefreshOrderAlert =
+                  alert.kind !== 'stock_availability' && Boolean(findMatchingOrder(alert));
+
                 return (
                   <article
                     key={alert.id}
@@ -292,6 +401,15 @@ export function WhatsAppAlertsView({
                           <span className="text-sm font-semibold text-slate-900 truncate">
                             {alert.subject}
                           </span>
+                          {reqType && (
+                            <span
+                              className={`px-1.5 py-0.5 text-[10px] font-semibold rounded border ${getRequestBadgeClass(
+                                reqType
+                              )}`}
+                            >
+                              {reqType}
+                            </span>
+                          )}
                           <span
                             className={`text-xs font-medium ${
                               alert.status === 'Sent' ? 'text-emerald-700' : 'text-amber-700'
@@ -306,19 +424,32 @@ export function WhatsAppAlertsView({
                           {formatTimestamp(alert.createdAt)}
                         </p>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => deleteNotification(alert.id)}
-                        className="text-slate-400 hover:text-red-600 p-1 cursor-pointer self-end sm:self-auto"
-                        aria-label="Delete alert"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                      <div className="flex items-center gap-1.5 self-end sm:self-auto">
+                        {canRefreshOrderAlert && (
+                          <button
+                            type="button"
+                            onClick={() => handleRefreshAlertTemplate(alert)}
+                            title="Re-format message using latest EA/RETUR template"
+                            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-slate-600 bg-slate-50 border border-slate-200 rounded hover:bg-slate-100 cursor-pointer"
+                          >
+                            <RefreshCw className="w-3 h-3" />
+                            Refresh Format
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => deleteNotification(alert.id)}
+                          className="text-slate-400 hover:text-red-600 p-1 cursor-pointer"
+                          aria-label="Delete alert"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
                     </div>
 
                     <div className="px-5 py-4 space-y-3">
                       <textarea
-                        rows={Math.min(10, Math.max(4, alert.message.split('\n').length))}
+                        rows={Math.min(12, Math.max(4, alert.message.split('\n').length))}
                         value={alert.message}
                         onChange={(e) => updateNotificationMessage(alert.id, e.target.value)}
                         aria-label={`WhatsApp message for ${alert.subject}`}
