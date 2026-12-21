@@ -38,6 +38,11 @@ import {
 const ATTACHED_TEMPLATE_URL = '/assets/aistudio/export_by_bin_19122026_204506_971e7796.csv';
 const ATTACHED_TEMPLATE_NAME = 'export_by_bin_19122026_204506.csv';
 const EXPORT_LOG_PAGE_SIZE = 5;
+const LOW_STOCK_THRESHOLD = 5;
+
+function isLowStockItem(item: InventoryItem): boolean {
+  return item.stockQty > 0 && item.stockQty < LOW_STOCK_THRESHOLD;
+}
 
 interface InventoryViewProps {
   onNotifyStores?: () => void;
@@ -83,7 +88,7 @@ export function InventoryView({ onNotifyStores }: InventoryViewProps) {
     category: 'General',
     unit: 'Unit',
     stockQty: '0',
-    reorderLevel: String(settings.defaultLowStockThreshold),
+    reorderLevel: String(LOW_STOCK_THRESHOLD),
     unitPrice: '0',
     binLocation: '',
   });
@@ -91,7 +96,7 @@ export function InventoryView({ onNotifyStores }: InventoryViewProps) {
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
     return inventory.filter((item) => {
-      if (stockFilter === 'low' && !(item.stockQty > 0 && item.stockQty <= item.reorderLevel)) {
+      if (stockFilter === 'low' && !isLowStockItem(item)) {
         return false;
       }
       if (stockFilter === 'out' && item.stockQty > 0) return false;
@@ -126,11 +131,7 @@ export function InventoryView({ onNotifyStores }: InventoryViewProps) {
   );
 
   const openPreviewFromRawRows = (filename: string, rawRows: Record<string, unknown>[]) => {
-    const mapped = mapInventoryImportRows(
-      rawRows,
-      inventory,
-      settings.defaultLowStockThreshold
-    );
+    const mapped = mapInventoryImportRows(rawRows, inventory, LOW_STOCK_THRESHOLD);
     if (mapped.length === 0) {
       notify(
         'No SKU rows found',
@@ -222,7 +223,7 @@ export function InventoryView({ onNotifyStores }: InventoryViewProps) {
       category: 'Packaging',
       unit: 'Box',
       stockQty: '50',
-      reorderLevel: String(settings.defaultLowStockThreshold),
+      reorderLevel: String(LOW_STOCK_THRESHOLD),
       unitPrice: isIdr ? '150000' : '15.00',
       binLocation: 'A-01-01',
     });
@@ -258,7 +259,7 @@ export function InventoryView({ onNotifyStores }: InventoryViewProps) {
       category: formState.category.trim() || 'General',
       unit: formState.unit.trim() || 'Unit',
       stockQty: Math.max(0, Math.round(Number(formState.stockQty) || 0)),
-      reorderLevel: Math.max(0, Math.round(Number(formState.reorderLevel) || 0)),
+      reorderLevel: Math.max(0, Math.round(Number(formState.reorderLevel) || LOW_STOCK_THRESHOLD)),
       unitPrice: Math.max(0, isIdr ? Math.round(rawPrice) : Number(rawPrice.toFixed(2))),
       binLocation: formState.binLocation.trim() || 'UNASSIGNED',
     });
@@ -430,378 +431,7 @@ export function InventoryView({ onNotifyStores }: InventoryViewProps) {
               { id: 'all', label: `All (${inventory.length})` },
               {
                 id: 'low',
-                label: `Low Stock (${inventory.filter((i) => i.stockQty > 0 && i.stockQty <= i.reorderLevel).length})`,
+                label: `Low Stock (${inventory.filter(isLowStockItem).length})`,
               },
               {
-                id: 'out',
-                label: `Out (${inventory.filter((i) => i.stockQty <= 0).length})`,
-              },
-            ] as const
-          ).map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => {
-                setStockFilter(tab.id);
-                setCurrentPage(1);
-              }}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                stockFilter === tab.id
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Inventory Table */}
-      <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-        {filteredItems.length === 0 ? (
-          <div className="px-6 py-12 text-center text-sm text-slate-500">
-            No inventory items match your filter.
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50/70 text-left text-xs font-medium text-slate-500">
-                  <th className="py-2.5 px-6 whitespace-nowrap">SKU</th>
-                  <th className="py-2.5 px-4">Product</th>
-                  <th className="py-2.5 px-4 whitespace-nowrap">Bin</th>
-                  <th className="py-2.5 px-4 whitespace-nowrap text-right">Stock Qty</th>
-                  <th className="py-2.5 px-4 whitespace-nowrap text-right">Reorder</th>
-                  <th className="py-2.5 px-4 whitespace-nowrap text-right">Unit Price</th>
-                  <th className="py-2.5 px-4 whitespace-nowrap">Status</th>
-                  <th className="py-2.5 px-6 whitespace-nowrap text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {visibleItems.map((item) => {
-                  const status = getStockStatus(item.stockQty, item.reorderLevel);
-                  return (
-                    <tr key={item.id} className="hover:bg-slate-50/70 transition-colors">
-                      <td className="py-3 px-6 font-mono text-xs font-medium text-slate-900 whitespace-nowrap">
-                        {item.sku}
-                      </td>
-                      <td className="py-3 px-4">
-                        <p className="font-medium text-slate-900">{item.name}</p>
-                        <p className="text-xs text-slate-500">
-                          {[item.category, item.brand, item.genericCode ? `Gen ${item.genericCode}` : '', item.unit]
-                            .filter(Boolean)
-                            .join(' · ')}
-                        </p>
-                      </td>
-                      <td className="py-3 px-4 font-mono text-xs text-slate-600">
-                        <div className="max-w-[160px] truncate" title={item.binLocation}>
-                          {item.binLocation}
-                        </div>
-                        {item.zoneCodes && (
-                          <p className="text-[11px] font-sans text-slate-400 max-w-[160px] truncate" title={item.zoneCodes}>
-                            {item.zoneCodes}
-                          </p>
-                        )}
-                      </td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap">
-                        <input
-                          type="number"
-                          min={0}
-                          value={item.stockQty}
-                          onChange={(e) => adjustStockQty(item.id, Number(e.target.value))}
-                          aria-label={`Stock quantity for ${item.sku}`}
-                          className="w-20 px-2 py-1 text-right font-mono text-xs font-semibold tabular-nums text-slate-900 bg-white border border-slate-200 rounded focus:outline-none focus:ring-2 focus:ring-blue-600"
-                        />
-                        {(item.allocatedQty ?? 0) > 0 && (
-                          <p className="text-[10px] font-mono text-amber-700 mt-0.5">
-                            {item.allocatedQty} alloc
-                          </p>
-                        )}
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono text-xs tabular-nums text-slate-500 whitespace-nowrap">
-                        {item.reorderLevel}
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono text-xs tabular-nums text-slate-900 whitespace-nowrap">
-                        {formatCurrency(item.unitPrice, settings.currencySymbol)}
-                      </td>
-                      <td className="py-3 px-4 whitespace-nowrap">
-                        <span className={`text-xs font-medium ${status.colorClass}`}>
-                          {status.label}
-                        </span>
-                      </td>
-                      <td className="py-3 px-6 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-3">
-                          <button
-                            type="button"
-                            onClick={() => openEditModal(item)}
-                            className="text-xs font-medium text-blue-700 hover:underline cursor-pointer"
-                          >
-                            Edit
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => deleteInventoryItem(item.id)}
-                            className="text-slate-400 hover:text-red-600 cursor-pointer"
-                            aria-label={`Delete ${item.sku}`}
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-            <Pagination
-              currentPage={safePage}
-              totalItems={filteredItems.length}
-              pageSize={pageSize}
-              pageSizeOptions={[10, 25, 50, 100]}
-              itemLabel="SKUs"
-              onPageChange={setCurrentPage}
-              onPageSizeChange={(next) => {
-                setPageSize(next);
-                setCurrentPage(1);
-              }}
-            />
-          </div>
-        )}
-      </div>
-
-      {/* Export History Log */}
-      <section className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-        <div className="px-6 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <h3 className="text-sm font-semibold text-slate-900">Recent CSV / XLS Export Snapshots</h3>
-            <span className="text-xs text-slate-500 tabular-nums">
-              {isDateFilterActive(exportDateRange)
-                ? `${filteredExportLogs.length} / ${exportLogs.length} saved`
-                : `${exportLogs.length} saved`}
-            </span>
-          </div>
-          <DateRangeFilter
-            value={exportDateRange}
-            onChange={(next) => {
-              setExportDateRange(next);
-              setExportPage(1);
-            }}
-            ariaLabel="Filter export snapshots by date"
-            compact
-          />
-        </div>
-        {filteredExportLogs.length === 0 ? (
-          <p className="px-6 py-8 text-xs text-slate-500">
-            {exportLogs.length === 0
-              ? 'Export snapshots will be listed here when you upload inventory, place orders, or click Export.'
-              : 'No export snapshots match the selected date range.'}
-          </p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50/70 text-left font-medium text-slate-500">
-                  <th className="py-2.5 px-6 whitespace-nowrap">Timestamp</th>
-                  <th className="py-2.5 px-4 whitespace-nowrap">Trigger</th>
-                  <th className="py-2.5 px-4">Filename</th>
-                  <th className="py-2.5 px-4 whitespace-nowrap text-right">Rows</th>
-                  <th className="py-2.5 px-6 whitespace-nowrap text-right">Download</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {visibleExportLogs.map((entry) => (
-                  <tr key={entry.id} className="hover:bg-slate-50/70">
-                    <td className="py-2.5 px-6 font-mono text-slate-500 tabular-nums whitespace-nowrap">
-                      {formatTimestamp(entry.timestamp)}
-                    </td>
-                    <td className="py-2.5 px-4 text-slate-800 whitespace-nowrap">
-                      {entry.trigger}
-                    </td>
-                    <td className="py-2.5 px-4 font-mono text-slate-600 truncate max-w-[260px]">
-                      {entry.filename}
-                    </td>
-                    <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
-                      {entry.rowCount}
-                    </td>
-                    <td className="py-2.5 px-6 text-right whitespace-nowrap">
-                      <button
-                        type="button"
-                        onClick={() => downloadExportLogCsv(entry)}
-                        className="text-blue-700 font-medium hover:underline cursor-pointer"
-                      >
-                        Download CSV
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <Pagination
-              currentPage={safeExportPage}
-              totalItems={filteredExportLogs.length}
-              pageSize={EXPORT_LOG_PAGE_SIZE}
-              itemLabel="snapshots"
-              onPageChange={setExportPage}
-            />
-          </div>
-        )}
-      </section>
-
-      {/* Import Preview Modal */}
-      {importPreview && (
-        <InventoryImportModal
-          filename={importPreview.filename}
-          rows={importPreview.rows}
-          rawRowCount={importPreview.rawRowCount}
-          currencySymbol={settings.currencySymbol}
-          onConfirm={(rows, mode) => {
-            applyInventoryImport(rows, mode);
-            setImportPreview(null);
-          }}
-          onClose={() => setImportPreview(null)}
-        />
-      )}
-
-      {/* Add / Edit SKU Modal */}
-      {skuModalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-label={editingItem ? 'Edit SKU' : 'Add SKU'}
-        >
-          <div
-            className="fixed inset-0 bg-slate-950/50"
-            onClick={() => setSkuModalOpen(false)}
-            aria-hidden="true"
-          />
-          <form
-            onSubmit={handleSaveSku}
-            className="relative z-10 bg-white border border-slate-200 rounded-lg shadow-xl w-full max-w-lg overflow-hidden"
-          >
-            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
-              <h3 className="text-base font-semibold text-slate-900">
-                {editingItem ? `Edit ${editingItem.sku}` : 'Add New SKU'}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setSkuModalOpen(false)}
-                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
-                aria-label="Close modal"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <div className="px-6 py-5 grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">SKU</label>
-                <input
-                  type="text"
-                  required
-                  value={formState.sku}
-                  onChange={(e) => setFormState((s) => ({ ...s, sku: e.target.value }))}
-                  placeholder="PKG-1020"
-                  className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Category</label>
-                <input
-                  type="text"
-                  value={formState.category}
-                  onChange={(e) => setFormState((s) => ({ ...s, category: e.target.value }))}
-                  placeholder="Packaging"
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Product Name
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={formState.name}
-                  onChange={(e) => setFormState((s) => ({ ...s, name: e.target.value }))}
-                  placeholder="Corrugated Box (12×12×12)"
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Unit</label>
-                <input
-                  type="text"
-                  value={formState.unit}
-                  onChange={(e) => setFormState((s) => ({ ...s, unit: e.target.value }))}
-                  placeholder="Case of 12"
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Bin Location</label>
-                <input
-                  type="text"
-                  value={formState.binLocation}
-                  onChange={(e) => setFormState((s) => ({ ...s, binLocation: e.target.value }))}
-                  placeholder="A-02-03"
-                  className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Stock Qty</label>
-                <input
-                  type="number"
-                  min={0}
-                  value={formState.stockQty}
-                  onChange={(e) => setFormState((s) => ({ ...s, stockQty: e.target.value }))}
-                  className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Reorder Level
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  value={formState.reorderLevel}
-                  onChange={(e) => setFormState((s) => ({ ...s, reorderLevel: e.target.value }))}
-                  className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Unit Price ({settings.currencySymbol})
-                </label>
-                <input
-                  type="number"
-                  step={isIdr ? '1' : '0.01'}
-                  min={0}
-                  value={formState.unitPrice}
-                  onChange={(e) => setFormState((s) => ({ ...s, unitPrice: e.target.value }))}
-                  className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
-                />
-              </div>
-            </div>
-            <div className="px-6 py-4 border-t border-slate-200 flex items-center justify-end gap-3 bg-slate-50/50">
-              <button
-                type="button"
-                onClick={() => setSkuModalOpen(false)}
-                className="px-4 py-2 text-xs font-medium text-slate-700 hover:text-slate-900 cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="px-4 py-2 text-xs font-medium text-white bg-blue-700 rounded-md hover:bg-blue-800 cursor-pointer"
-              >
-                {editingItem ? 'Save Changes' : 'Add SKU'}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-    </div>
-  );
-}
+                id:
