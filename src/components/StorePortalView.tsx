@@ -58,7 +58,13 @@ type TrackPriorityFilter = 'All' | OrderPriority;
 type TrackAdjustedFilter = 'All' | 'Adjusted';
 type TrackSort = 'newest' | 'oldest' | 'value-desc' | 'value-asc' | 'units-desc';
 
-const PORTAL_ORDER_FLOW = ['Pending', 'Checking', 'Manager Approval', 'Delivered'] as const;
+const EA_ORDER_FLOW: OrderStatus[] = ['Pending', 'Checking', 'Delivered'];
+const RETUR_ORDER_FLOW: OrderStatus[] = [
+  'Pending',
+  'Checking',
+  'Manager Approval',
+  'Delivered',
+];
 
 const TRACK_STATUS_TABS: TrackStatusFilter[] = [
   'All',
@@ -70,16 +76,29 @@ const TRACK_STATUS_TABS: TrackStatusFilter[] = [
   'Cancelled',
 ];
 
-function getPortalStatusLabel(status: OrderStatus): Exclude<TrackStatusFilter, 'All'> {
-  return status;
-}
-
-function getPortalStepIndex(status: OrderStatus): number {
-  return PORTAL_ORDER_FLOW.indexOf(status as (typeof PORTAL_ORDER_FLOW)[number]);
-}
-
 function getRequestTypeLabel(type?: RequestType): string {
   return type === 'RETUR' ? 'RETUR' : 'EA';
+}
+
+function isReturnOrder(order: Pick<StockOrder, 'requestType'>): boolean {
+  return getRequestTypeLabel(order.requestType) === 'RETUR';
+}
+
+function getOrderFlow(order: Pick<StockOrder, 'requestType'>): OrderStatus[] {
+  return isReturnOrder(order) ? RETUR_ORDER_FLOW : EA_ORDER_FLOW;
+}
+
+function getPortalStatusLabel(order: StockOrder): Exclude<TrackStatusFilter, 'All'> {
+  if (!isReturnOrder(order) && order.status === 'Manager Approval') {
+    return 'Checking';
+  }
+  return order.status;
+}
+
+function getPortalStepIndex(order: StockOrder): number {
+  const flow = getOrderFlow(order);
+  const idx = flow.indexOf(getPortalStatusLabel(order) as OrderStatus);
+  return idx >= 0 ? idx : 0;
 }
 
 function getRequestTypeBadgeClass(type?: RequestType): string {
@@ -244,7 +263,7 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
       Cancelled: 0,
     };
     for (const o of storeOrders) {
-      counts[getPortalStatusLabel(o.status)] += 1;
+      counts[getPortalStatusLabel(o)] += 1;
     }
     return counts;
   }, [storeOrders]);
@@ -253,11 +272,18 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
     let ea = 0;
     let retur = 0;
     for (const o of storeOrders) {
-      if (o.requestType === 'RETUR') retur += 1;
+      if (isReturnOrder(o)) retur += 1;
       else ea += 1;
     }
     return { All: storeOrders.length, EA: ea, RETUR: retur };
   }, [storeOrders]);
+
+  const visibleStatusTabs = useMemo(() => {
+    if (trackTypeFilter === 'EA') {
+      return TRACK_STATUS_TABS.filter((s) => s !== 'Manager Approval');
+    }
+    return TRACK_STATUS_TABS;
+  }, [trackTypeFilter]);
 
   const hasTrackFilters =
     Boolean(trackSearch.trim()) ||
@@ -282,7 +308,7 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
   const filteredStoreOrders = useMemo(() => {
     const q = trackSearch.trim().toLowerCase();
     const list = storeOrders.filter((ord) => {
-      const portalStatus = getPortalStatusLabel(ord.status);
+      const portalStatus = getPortalStatusLabel(ord);
       const ordType = getRequestTypeLabel(ord.requestType);
       if (trackStatusFilter !== 'All' && portalStatus !== trackStatusFilter) return false;
       if (trackTypeFilter !== 'All' && ordType !== trackTypeFilter) return false;
@@ -865,7 +891,9 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
                   </div>
 
                   <p className="text-[11px] text-slate-500 leading-snug">
-                    After submitting, your order moves through Pending, Checking, Manager Approval, and Delivered. Upload your approval evidence photo in Track Orders for warehouse review.
+                    {requestType === 'RETUR'
+                      ? 'After submitting, your RETUR order moves through Pending, Checking, Manager Approval, and Delivered. Upload your approval evidence photo in Track Orders for warehouse review.'
+                      : 'After submitting, your EA order moves through Pending, Checking, and Delivered.'}
                   </p>
 
                   <button
@@ -963,7 +991,9 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
                   </span>
                 </div>
                 <p className="text-xs text-slate-600 mt-0.5">
-                  Your order is now Pending warehouse checking. Upload your approval evidence photo below for the Manager Approval step, and optionally notify the warehouse team on WhatsApp.
+                  {isReturnOrder(recentOrder)
+                    ? 'Your RETUR order is now Pending warehouse checking. Upload your approval evidence photo below for the Manager Approval step, and optionally notify the warehouse team on WhatsApp.'
+                    : 'Your EA order is now Pending warehouse checking and will move through Checking to Delivered. Optionally notify the warehouse team on WhatsApp.'}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -1004,6 +1034,7 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
               </div>
             </div>
           )}
+
           {storeOrders.length === 0 ? (
             <div className="bg-white border border-slate-200 rounded-lg px-6 py-14 text-center">
               <p className="text-sm font-medium text-slate-900">
@@ -1125,6 +1156,9 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
                             type="button"
                             onClick={() => {
                               setTrackTypeFilter(typeTab.id);
+                              if (typeTab.id === 'EA' && trackStatusFilter === 'Manager Approval') {
+                                setTrackStatusFilter('All');
+                              }
                               setTrackPage(1);
                             }}
                             className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
@@ -1143,7 +1177,7 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
                     </div>
 
                     <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg shrink-0">
-                      {TRACK_STATUS_TABS.map((statusTab) => {
+                      {visibleStatusTabs.map((statusTab) => {
                         const active = trackStatusFilter === statusTab;
                         return (
                           <button
@@ -1206,8 +1240,11 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
                 </div>
               ) : (
                 visibleStoreOrders.map((order) => {
-                  const portalStatus = getPortalStatusLabel(order.status);
-                  const stepIdx = getPortalStepIndex(order.status);
+                  const hasReturnFlow = isReturnOrder(order);
+                  const orderFlow = getOrderFlow(order);
+                  const portalStatus = getPortalStatusLabel(order);
+                  const stepIdx = getPortalStepIndex(order);
+
                   return (
                     <article
                       key={order.id}
@@ -1226,7 +1263,11 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
                             >
                               {getRequestTypeLabel(order.requestType)}
                             </span>
-                            <span className={`text-xs font-semibold ${getOrderStatusTextColor(order.status)}`}>
+                            <span
+                              className={`text-xs font-semibold ${getOrderStatusTextColor(
+                                portalStatus as OrderStatus
+                              )}`}
+                            >
                               {portalStatus}
                             </span>
                             {order.priority === 'Urgent' && (
@@ -1264,11 +1305,17 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
                           Order cancelled. {order.timeline[order.timeline.length - 1]?.note}
                         </p>
                       ) : (
-                        <div className="pt-4 grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-2">
-                          {PORTAL_ORDER_FLOW.map((step, idx) => {
+                        <div
+                          className={`pt-4 grid gap-3 sm:gap-2 ${
+                            hasReturnFlow
+                              ? 'grid-cols-2 sm:grid-cols-4'
+                              : 'grid-cols-1 sm:grid-cols-3'
+                          }`}
+                        >
+                          {orderFlow.map((step, idx) => {
                             const completed = idx < stepIdx;
                             const active = idx === stepIdx;
-                            const isManagerApprovalStep = step === 'Manager Approval';
+                            const showEvidenceSlot = hasReturnFlow && step === 'Manager Approval';
                             return (
                               <div key={step} className="flex flex-col min-w-0">
                                 <div className="flex items-center gap-1.5 mb-1.5">
@@ -1283,7 +1330,7 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
                                   >
                                     {completed ? <Check className="w-3 h-3" /> : idx + 1}
                                   </div>
-                                  {idx < PORTAL_ORDER_FLOW.length - 1 && (
+                                  {idx < orderFlow.length - 1 && (
                                     <div
                                       className={`h-px flex-1 ${
                                         completed ? 'bg-emerald-600' : 'bg-slate-200'
@@ -1303,7 +1350,7 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
                                   {step}
                                 </span>
 
-                                {isManagerApprovalStep && (
+                                {showEvidenceSlot && (
                                   <div className="mt-2 min-w-0">
                                     {order.approvalEvidenceImageUrl ? (
                                       <div
