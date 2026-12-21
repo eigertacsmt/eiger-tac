@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { ArrowRight, FileSpreadsheet, Upload } from 'lucide-react';
-import { NavSection, ORDER_FLOW, OrderStatus, StockOrder } from '../types';
+import { NavSection, ORDER_FLOW, OrderStatus, RequestType, StockOrder } from '../types';
 import { useWarehouse } from '../context/WarehouseContext';
 import {
   formatCurrency,
@@ -16,6 +16,22 @@ interface OverviewViewProps {
   onSelectOrder: (orderId: string) => void;
 }
 
+const EA_FLOW: Exclude<OrderStatus, 'Cancelled' | 'Declined'>[] = [
+  'Pending',
+  'Checking',
+  'Delivered',
+];
+
+function getRequestTypeLabel(type?: RequestType): RequestType {
+  return type === 'RETUR' ? 'RETUR' : 'EA';
+}
+
+function getRequestTypeBadgeClass(type?: RequestType): string {
+  return getRequestTypeLabel(type) === 'RETUR'
+    ? 'bg-rose-50 text-rose-700 border-rose-200'
+    : 'bg-amber-50 text-amber-800 border-amber-200';
+}
+
 export function OverviewView({ onNavigate, onSelectOrder }: OverviewViewProps) {
   const { inventory, orders, stores, exportLogs, settings, updateOrderStatus } = useWarehouse();
   const [decliningOrder, setDecliningOrder] = useState<StockOrder | null>(null);
@@ -27,6 +43,16 @@ export function OverviewView({ onNavigate, onSelectOrder }: OverviewViewProps) {
   const inventoryValue = inventory.reduce((sum, item) => sum + item.stockQty * item.unitPrice, 0);
   const lowStockItems = inventory.filter((item) => item.stockQty <= item.reorderLevel);
   const activeStoresCount = stores.filter((s) => s.status === 'Active').length;
+
+  const activeTypeCounts = useMemo(() => {
+    let ea = 0;
+    let retur = 0;
+    for (const ord of activeOrders) {
+      if (getRequestTypeLabel(ord.requestType) === 'RETUR') retur += 1;
+      else ea += 1;
+    }
+    return { ea, retur };
+  }, [activeOrders]);
 
   const statusCounts: Record<OrderStatus, number> = {
     Pending: 0,
@@ -40,10 +66,11 @@ export function OverviewView({ onNavigate, onSelectOrder }: OverviewViewProps) {
     statusCounts[ord.status] += 1;
   }
 
-  const getNextStatus = (status: OrderStatus): OrderStatus | null => {
-    const idx = ORDER_FLOW.indexOf(status as Exclude<OrderStatus, 'Cancelled' | 'Declined'>);
-    if (idx === -1 || idx >= ORDER_FLOW.length - 1) return null;
-    return ORDER_FLOW[idx + 1];
+  const getNextStatus = (order: StockOrder): OrderStatus | null => {
+    const flow = getRequestTypeLabel(order.requestType) === 'RETUR' ? ORDER_FLOW : EA_FLOW;
+    const idx = flow.indexOf(order.status as Exclude<OrderStatus, 'Cancelled' | 'Declined'>);
+    if (idx === -1 || idx >= flow.length - 1) return null;
+    return flow[idx + 1];
   };
 
   return (
@@ -60,6 +87,9 @@ export function OverviewView({ onNavigate, onSelectOrder }: OverviewViewProps) {
           </p>
           <p className="mt-1 text-xs text-slate-500 tabular-nums">
             {statusCounts.Pending} pending · {statusCounts.Checking} checking · {statusCounts['Manager Approval']} approval
+          </p>
+          <p className="mt-0.5 text-[11px] text-slate-400 tabular-nums">
+            EA {activeTypeCounts.ea} · RETUR {activeTypeCounts.retur}
           </p>
         </div>
 
@@ -163,22 +193,32 @@ export function OverviewView({ onNavigate, onSelectOrder }: OverviewViewProps) {
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {activeOrders.slice(0, 8).map((order) => {
-                    const nextStatus = getNextStatus(order.status);
+                    const ordType = getRequestTypeLabel(order.requestType);
+                    const nextStatus = getNextStatus(order);
                     return (
                       <tr
                         key={order.id}
                         className="hover:bg-slate-50/80 transition-colors"
                       >
                         <td className="py-3 px-6 whitespace-nowrap">
-                          <button
-                            type="button"
-                            onClick={() => onSelectOrder(order.id)}
-                            className="font-mono text-xs font-medium text-blue-700 hover:underline cursor-pointer"
-                          >
-                            {order.orderNumber}
-                          </button>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => onSelectOrder(order.id)}
+                              className="font-mono text-xs font-medium text-blue-700 hover:underline cursor-pointer"
+                            >
+                              {order.orderNumber}
+                            </button>
+                            <span
+                              className={`px-1.5 py-0.5 text-[10px] font-semibold rounded border ${getRequestTypeBadgeClass(
+                                order.requestType
+                              )}`}
+                            >
+                              {ordType}
+                            </span>
+                          </div>
                           {order.priority === 'Urgent' && (
-                            <span className="ml-2 text-xs text-red-700 font-medium">Urgent</span>
+                            <div className="text-[11px] text-red-700 font-medium">Urgent</div>
                           )}
                         </td>
                         <td className="py-3 px-4">
