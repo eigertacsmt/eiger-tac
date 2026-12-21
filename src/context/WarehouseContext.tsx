@@ -39,11 +39,15 @@ import { getCurrentYearMonth, resolveNextOrderNumber } from '../utils/orderNumbe
 import {
   subscribeInventory,
   subscribeOrders,
+  subscribeStores,
   saveInventoryItemToCloud,
   deleteInventoryItemFromCloud,
   syncInventoryBatchToCloud,
   saveOrderToCloud,
   deleteOrderFromCloud,
+  saveStoreToCloud,
+  deleteStoreFromCloud,
+  syncStoresBatchToCloud,
 } from '../utils/firestoreSync';
 
 const STORAGE_KEY = 'stockledger_state_v1';
@@ -274,7 +278,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  // Real-time Firestore listeners for inventory & orders across devices
+  // Real-time Firestore listeners for inventory, orders & stores across devices
   useEffect(() => {
     const unsubInv = subscribeInventory(
       (remoteInventory) => {
@@ -308,9 +312,33 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
       }));
     });
 
+    const unsubStores = subscribeStores(
+      (remoteStores) => {
+        isRemoteUpdateRef.current = true;
+        setState((prev) => ({
+          ...prev,
+          stores: remoteStores,
+          activeStoreId: remoteStores.some((s) => s.id === prev.activeStoreId)
+            ? prev.activeStoreId
+            : remoteStores[0]?.id || '',
+          lastSyncedAt: new Date().toISOString(),
+        }));
+      },
+      (err) => {
+        const code =
+          typeof err === 'object' && err !== null && 'code' in err
+            ? String((err as { code?: unknown }).code)
+            : '';
+        if (code === 'permission-denied') {
+          notify('Firestore read blocked', 'Periksa aturan baca koleksi stores.', 'warning');
+        }
+      }
+    );
+
     return () => {
       unsubInv();
       unsubOrders();
+      unsubStores();
     };
   }, [notify]);
 
@@ -1353,11 +1381,16 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
         const exists = prev.stores.some((s) => s.id === id);
         return {
           ...prev,
-          stores: exists ? prev.stores.map((s) => (s.id === id ? nextStore : s)) : [nextStore, ...prev.stores],
+          stores: exists
+            ? prev.stores.map((s) => (s.id === id ? nextStore : s))
+            : [nextStore, ...prev.stores],
           activeStoreId: prev.activeStoreId || id,
           lastSyncedAt: now,
         };
       });
+      saveStoreToCloud(nextStore).catch((err) =>
+        console.error('[Firestore] upsertStore:', err)
+      );
       notify(store.id ? 'Store updated' : 'Store added', nextStore.name, 'success');
       return nextStore;
     },
@@ -1370,39 +1403,67 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
       stores: prev.stores.filter((s) => s.id !== storeId),
       lastSyncedAt: new Date().toISOString(),
     }));
+    deleteStoreFromCloud(storeId).catch((err) =>
+      console.error('[Firestore] deleteStore:', err)
+    );
   }, []);
 
   const clearAllStores = useCallback(() => {
-    setState((prev) => ({ ...prev, stores: [], lastSyncedAt: new Date().toISOString() }));
-  }, []);
-
-  const applyStoreImport = useCallback((rows: StoreImportRow[], mode: 'merge' | 'replace') => {
-    const now = new Date().toISOString();
     setState((prev) => {
-      const byCode = new Map<string, StoreBranch>();
-      if (mode === 'merge') {
-        for (const s of prev.stores) byCode.set(s.code.trim().toUpperCase(), s);
+      const ids = prev.stores.map((s) => s.id);
+      if (ids.length > 0) {
+        Promise.all(ids.map((id) => deleteStoreFromCloud(id))).catch((err) =>
+          console.error('[Firestore] clearAllStores:', err)
+        );
       }
-      for (const r of rows) {
-        const key = r.code.trim().toUpperCase();
-        if (!key) continue;
-        const existing = byCode.get(key);
-        byCode.set(key, {
-          id: existing?.id || makeId('str'),
-          code: r.code.trim(),
-          name: r.name.trim(),
-          region: r.region.trim() || 'General',
-          contactName: r.contactName?.trim() || '',
-          phone: r.phone?.trim() || '',
-          address: r.address?.trim() || '',
-          status: 'Active',
-          createdAt: existing?.createdAt || now,
-        });
-      }
-      const stores = Array.from(byCode.values());
-      return { ...prev, stores, activeStoreId: stores[0]?.id || '', lastSyncedAt: now };
+      return { ...prev, stores: [], lastSyncedAt: new Date().toISOString() };
     });
   }, []);
+
+  const applyStoreImport = useCallback(
+    (rows: StoreImportRow[], mode: 'merge' | 'replace') => {
+      const now = new Date().toISOString();
+      let finalStores: StoreBranch[] = [];
+      setState((prev) => {
+        const byCode = new Map<string, StoreBranch>();
+        if (mode === 'merge') {
+          for (const s of prev.stores) byCode.set(s.code.trim().toUpperCase(), s);
+        }
+        for (const r of rows) {
+          const key = r.code.trim().toUpperCase();
+          if (!key) continue;
+          const existing = byCode.get(key);
+          byCode.set(key, {
+            id: existing?.id || makeId('str'),
+            code: r.code.trim(),
+            name: r.name.trim(),
+            region: r.region.trim() || 'General',
+            contactName: r.contactName?.trim() || '',
+            phone: r.phone?.trim() || '',
+            address: r.address?.trim() || '',
+            status: 'Active',
+            createdAt: existing?.createdAt || now,
+          });
+        }
+        finalStores = Array.from(byCode.values());
+        return {
+          ...prev,
+          stores: finalStores,
+          activeStoreId: finalStores[0]?.id || '',
+          lastSyncedAt: now,
+        };
+      });
+      syncStoresBatchToCloud(finalStores)
+        .then(() => {
+          notify('Stores synced to Firestore', `${finalStores.length} stores updated.`, 'success');
+        })
+        .catch((err) => {
+          console.error('[Firestore] applyStoreImport:', err);
+          notify('Stores sync failed', 'Cek login admin & rules.', 'error');
+        });
+    },
+    [notify]
+  );
 
   // WhatsApp notifications
   const queueStockBroadcast = useCallback(
@@ -1476,6 +1537,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
     setState(fresh);
     if (!hasSeededCloudRef.current) {
       syncInventoryBatchToCloud(fresh.inventory).catch(console.error);
+      syncStoresBatchToCloud(fresh.stores).catch(console.error);
     }
     notify('Reset to seed data', undefined, 'info');
   }, [notify]);
