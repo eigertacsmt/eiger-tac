@@ -1,5 +1,14 @@
 import { OrderStatus } from '../types';
 
+export const LOW_STOCK_THRESHOLD = 3;
+
+export function isLowStockQty(
+  qty: number,
+  threshold: number = LOW_STOCK_THRESHOLD
+): boolean {
+  return qty > 0 && qty < threshold;
+}
+
 export function isIdrSymbol(symbol = 'Rp'): boolean {
   const s = symbol.trim().toUpperCase();
   return s === 'RP' || s === 'IDR';
@@ -68,14 +77,18 @@ export function getOrderStatusTextColor(status: OrderStatus): string {
   }
 }
 
-export function getStockStatus(qty: number, reorderLevel: number): {
+export function getStockStatus(
+  qty: number,
+  reorderLevel: number = LOW_STOCK_THRESHOLD
+): {
   label: 'In Stock' | 'Low Stock' | 'Out of Stock';
   colorClass: string;
 } {
   if (qty <= 0) {
     return { label: 'Out of Stock', colorClass: 'text-red-700' };
   }
-  if (qty <= reorderLevel) {
+  const threshold = Math.min(reorderLevel, LOW_STOCK_THRESHOLD);
+  if (qty < threshold) {
     return { label: 'Low Stock', colorClass: 'text-amber-700' };
   }
   return { label: 'In Stock', colorClass: 'text-emerald-700' };
