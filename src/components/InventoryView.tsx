@@ -38,7 +38,7 @@ import {
 const ATTACHED_TEMPLATE_URL = '/assets/aistudio/export_by_bin_19122026_204506_971e7796.csv';
 const ATTACHED_TEMPLATE_NAME = 'export_by_bin_19122026_204506.csv';
 const EXPORT_LOG_PAGE_SIZE = 5;
-const LOW_STOCK_THRESHOLD = 5;
+const LOW_STOCK_THRESHOLD = 3;
 
 function isLowStockItem(item: InventoryItem): boolean {
   return item.stockQty > 0 && item.stockQty < LOW_STOCK_THRESHOLD;
