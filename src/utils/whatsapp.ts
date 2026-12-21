@@ -1,4 +1,10 @@
-import { InventoryItem, OrderQtyAdjustment, StockOrder, WarehouseSettings } from '../types';
+import {
+  InventoryItem,
+  OrderQtyAdjustment,
+  RequestType,
+  StockOrder,
+  WarehouseSettings,
+} from '../types';
 import { formatCurrency } from './format';
 
 export function normalizeWhatsAppNumber(raw: string): string {
@@ -14,12 +20,36 @@ export function buildWhatsAppUrl(phone: string, message: string): string {
   return `https://wa.me/${digits}?text=${encoded}`;
 }
 
+function getRequestType(order: StockOrder): RequestType {
+  return order.requestType === 'RETUR' ? 'RETUR' : 'EA';
+}
+
+function getEvidenceSummary(order: StockOrder): string {
+  if (getRequestType(order) !== 'RETUR') {
+    return 'Not required (EA direct flow)';
+  }
+  if (order.approvalEvidenceImageUrl) {
+    return order.evidenceStatus || 'Pending Review';
+  }
+  return 'Required (No photo yet)';
+}
+
 export function formatNewOrderWhatsAppMessage(
   order: StockOrder,
   settings: WarehouseSettings
 ): string {
+  const reqType = getRequestType(order);
+  const isReturn = reqType === 'RETUR';
   const lines = [
-    `*New Stock Order — ${order.orderNumber}*`,
+    `*[${reqType}] New ${isReturn ? 'Return' : 'Stock'} Order — ${order.orderNumber}*`,
+    `Request Type: ${reqType}${isReturn ? ' (Return)' : ' (EA / Endless Aisle)'}`,
+    `Workflow: ${
+      isReturn
+        ? '4-step (Pending -> Checking -> Manager Approval -> Delivered)'
+        : '3-step (Pending -> Checking -> Delivered)'
+    }`,
+    `Manager Approval: ${isReturn ? 'Required' : 'Not required'}`,
+    `Evidence: ${getEvidenceSummary(order)}`,
     `Warehouse: ${settings.warehouseName}`,
     `Store: ${order.storeName} (${order.storeCode})`,
     `Region: ${order.storeRegion}`,
@@ -36,7 +66,12 @@ export function formatNewOrderWhatsAppMessage(
   if (order.notes) {
     lines.push(`Notes: ${order.notes}`);
   }
-  lines.push('', 'Please confirm picking & fulfillment.');
+  lines.push(
+    '',
+    isReturn
+      ? 'Please verify approval evidence, checking, and manager approval.'
+      : 'Please confirm picking, checking, and delivery (no manager approval required).'
+  );
   return lines.join('\n');
 }
 
@@ -44,14 +79,20 @@ export function formatOrderStatusWhatsAppMessage(
   order: StockOrder,
   settings: WarehouseSettings
 ): string {
+  const reqType = getRequestType(order);
+  const isReturn = reqType === 'RETUR';
   const latest = order.timeline[order.timeline.length - 1];
   const lines = [
-    `*Order Update — ${order.orderNumber}*`,
+    `*[${reqType}] Order Update — ${order.orderNumber}*`,
+    `Type: ${reqType}`,
     `Hi ${order.storeName},`,
     order.status === 'Declined'
-      ? `Your warehouse stock request from ${settings.warehouseName} has been *Declined*.`
-      : `Your warehouse stock request from ${settings.warehouseName} is now *${order.status}*.`,
+      ? `Your ${reqType} warehouse request from ${settings.warehouseName} has been *Declined*.`
+      : `Your ${reqType} warehouse request from ${settings.warehouseName} is now *${order.status}*.`,
   ];
+  if (isReturn) {
+    lines.push(`Evidence: ${getEvidenceSummary(order)}`);
+  }
   if (order.status === 'Declined' && order.declineReason) {
     lines.push(`Reason: ${order.declineReason}`);
   }
@@ -79,10 +120,12 @@ export function formatQtyAdjustmentWhatsAppMessage(
   reason: string,
   settings: WarehouseSettings
 ): string {
+  const reqType = getRequestType(order);
   const lines = [
-    `*Order Quantity Adjusted — ${order.orderNumber}*`,
+    `*[${reqType}] Order Quantity Adjusted — ${order.orderNumber}*`,
+    `Type: ${reqType}`,
     `Hi ${order.storeName},`,
-    `${settings.warehouseName} has adjusted the requested quantities for your order:`,
+    `${settings.warehouseName} has adjusted the requested quantities for your ${reqType} order:`,
     '',
     '*Quantity Changes:*',
     ...changes.map(
