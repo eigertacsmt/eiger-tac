@@ -17,6 +17,8 @@ export type OrderStatus =
 
 export type OrderPriority = 'Standard' | 'Urgent';
 
+export type RequestType = 'EA' | 'RETUR';
+
 export type EvidenceStatus = 'Pending Review' | 'Valid' | 'Invalid';
 
 export interface InventoryItem {
@@ -85,6 +87,7 @@ export interface StockOrder {
   storeCode: string;
   storeName: string;
   storeRegion: string;
+  requestType?: RequestType;
   status: OrderStatus;
   priority: OrderPriority;
   items: OrderLineItem[];
