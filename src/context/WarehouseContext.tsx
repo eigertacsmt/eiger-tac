@@ -95,7 +95,11 @@ function loadPersistedState(): PersistedState {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return buildInitialState();
     const parsed = JSON.parse(raw) as Partial<PersistedState>;
-    if (!Array.isArray(parsed.inventory) || !Array.isArray(parsed.stores) || !Array.isArray(parsed.orders)) {
+    if (
+      !Array.isArray(parsed.inventory) ||
+      !Array.isArray(parsed.stores) ||
+      !Array.isArray(parsed.orders)
+    ) {
       return buildInitialState();
     }
     const mergedSettings: WarehouseSettings = {
@@ -233,3 +237,851 @@ interface WarehouseContextValue {
   deleteInventoryItem: (itemId: string) => void;
   clearAllInventory: () => void;
   applyInventoryImport: (rows: InventoryImportRow[], mode: 'merge' | 'replace') => void;
+  recordExportLog: (
+    trigger: ExportLogEntry['trigger'],
+    filename: string,
+    rowCount: number,
+    csvContent?: string
+  ) => void;
+  downloadExportLogCsv: (entry: ExportLogEntry) => void;
+
+  // Stores
+  upsertStore: (
+    store: Omit<StoreBranch, 'id' | 'createdAt'> & { id?: string }
+  ) => StoreBranch | null;
+  deleteStore: (storeId: string) => void;
+  clearAllStores: () => void;
+  applyStoreImport: (rows: StoreImportRow[], mode: 'merge' | 'replace') => void;
+
+  // WhatsApp Notifications
+  queueStockBroadcast: (storeIds: string[], skus: string[], heading?: string) => number;
+  updateNotificationMessage: (id: string, message: string) => void;
+  markNotificationSent: (id: string) => void;
+  deleteNotification: (id: string) => void;
+  clearAllNotifications: () => void;
+
+  // Settings
+  updateSettings: (patch: Partial<WarehouseSettings>) => void;
+  resetDemoData: () => void;
+}
+
+const WarehouseContext = createContext<WarehouseContextValue | null>(null);
+
+export function WarehouseProvider({ children }: { children: React.ReactNode }) {
+  const [state, setState] = useState<PersistedState>(loadPersistedState);
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const channelRef = useRef<BroadcastChannel | null>(null);
+  const isRemoteUpdateRef = useRef(false);
+  const hasSeededCloudRef = useRef(false);
+
+  const notify = useCallback(
+    (title: string, description?: string, tone: ToastMessage['tone'] = 'info') => {
+      const id = makeId('toast');
+      setToasts((prev) => [...prev.slice(-3), { id, title, description, tone }]);
+      window.setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, 4200);
+    },
+    []
+  );
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  // Real-time Firestore listeners for inventory, orders & stores across devices
+  useEffect(() => {
+    const unsubInv = subscribeInventory(
+      (remoteInventory) => {
+        if (remoteInventory.length > 0) {
+          hasSeededCloudRef.current = true;
+          isRemoteUpdateRef.current = true;
+          setState((prev) => ({
+            ...prev,
+            inventory: remoteInventory,
+            lastSyncedAt: new Date().toISOString(),
+          }));
+        }
+      },
+      (err) => {
+        const code =
+          typeof err === 'object' && err !== null && 'code' in err
+            ? String((err as { code?: unknown }).code)
+            : '';
+        if (code === 'permission-denied') {
+          notify('Firestore read blocked', 'Periksa aturan baca koleksi inventory.', 'warning');
+        }
+      }
+    );
+
+    const unsubOrders = subscribeOrders((remoteOrders) => {
+      isRemoteUpdateRef.current = true;
+      setState((prev) => ({
+        ...prev,
+        orders: remoteOrders.map((ord) => ({
+          ...ord,
+          requestType: normalizeRequestType(ord.requestType),
+        })),
+        lastSyncedAt: new Date().toISOString(),
+      }));
+    });
+
+    const unsubStores = subscribeStores(
+      (remoteStores) => {
+        isRemoteUpdateRef.current = true;
+        setState((prev) => ({
+          ...prev,
+          stores: remoteStores,
+          activeStoreId: remoteStores.some((s) => s.id === prev.activeStoreId)
+            ? prev.activeStoreId
+            : remoteStores[0]?.id || '',
+          lastSyncedAt: new Date().toISOString(),
+        }));
+      },
+      (err) => {
+        const code =
+          typeof err === 'object' && err !== null && 'code' in err
+            ? String((err as { code?: unknown }).code)
+            : '';
+        if (code === 'permission-denied') {
+          notify('Firestore read blocked', 'Periksa aturan baca koleksi stores.', 'warning');
+        }
+      }
+    );
+
+    return () => {
+      unsubInv();
+      unsubOrders();
+      unsubStores();
+    };
+  }, [notify]);
+
+  // Persist to localStorage & broadcast to sibling tabs for real-time sync
+  useEffect(() => {
+    if (isRemoteUpdateRef.current) {
+      isRemoteUpdateRef.current = false;
+      return;
+    }
+    try {
+      const maxCachedCsv = state.inventory.length > 200 ? 3 : 8;
+      const trimmedLogs = state.exportLogs.slice(0, 20).map((entry, idx) =>
+        idx < maxCachedCsv ? entry : { ...entry, csvContent: undefined }
+      );
+      const serialized = JSON.stringify({ ...state, exportLogs: trimmedLogs });
+      localStorage.setItem(STORAGE_KEY, serialized);
+      channelRef.current?.postMessage({
+        type: 'SYNC',
+        payload: { ...state, exportLogs: trimmedLogs },
+      });
+    } catch {
+      // Ignore storage quota warnings gracefully
+    }
+  }, [state]);
+
+  // Listen for real-time updates from other browser tabs
+  useEffect(() => {
+    let bc: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      bc = new BroadcastChannel(CHANNEL_NAME);
+      channelRef.current = bc;
+      bc.onmessage = (event) => {
+        if (event.data?.type === 'SYNC' && event.data.payload) {
+          isRemoteUpdateRef.current = true;
+          setState(event.data.payload as PersistedState);
+        }
+      };
+    }
+
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === STORAGE_KEY && e.newValue) {
+        try {
+          const parsed = JSON.parse(e.newValue) as PersistedState;
+          isRemoteUpdateRef.current = true;
+          setState(parsed);
+        } catch {
+          // Ignore malformed storage event
+        }
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+
+    return () => {
+      window.removeEventListener('storage', handleStorage);
+      bc?.close();
+      channelRef.current = null;
+    };
+  }, []);
+
+  const createAutoCsvEntry = useCallback(
+    (
+      nextInventory: InventoryItem[],
+      settings: WarehouseSettings,
+      trigger: ExportLogEntry['trigger']
+    ): ExportLogEntry | null => {
+      if (!settings.autoExportCsvEnabled) return null;
+      const csv = buildInventoryCsv(nextInventory);
+      const filename = `auto-inventory-${formatDateStamp()}.csv`;
+      if (settings.autoDownloadFileOnExport) {
+        triggerFileDownload(csv, filename, 'text/csv;charset=utf-8;');
+      }
+      return {
+        id: makeId('exp'),
+        timestamp: new Date().toISOString(),
+        trigger,
+        filename,
+        rowCount: nextInventory.length,
+        csvContent: csv,
+      };
+    },
+    []
+  );
+
+  const setActiveStoreId = useCallback((storeId: string) => {
+    setState((prev) => ({ ...prev, activeStoreId: storeId }));
+  }, []);
+
+  const recordExportLog = useCallback(
+    (
+      trigger: ExportLogEntry['trigger'],
+      filename: string,
+      rowCount: number,
+      csvContent?: string
+    ) => {
+      const entry: ExportLogEntry = {
+        id: makeId('exp'),
+        timestamp: new Date().toISOString(),
+        trigger,
+        filename,
+        rowCount,
+        csvContent,
+      };
+      setState((prev) => ({
+        ...prev,
+        exportLogs: [entry, ...prev.exportLogs].slice(0, 20),
+        lastSyncedAt: new Date().toISOString(),
+      }));
+    },
+    []
+  );
+
+  const downloadExportLogCsv = useCallback(
+    (entry: ExportLogEntry) => {
+      const content = entry.csvContent
+        ? entry.csvContent
+        : entry.trigger.includes('Store Directory')
+          ? buildStoresCsv(state.stores)
+          : buildInventoryCsv(state.inventory);
+      const filename = entry.filename.endsWith('.csv')
+        ? entry.filename
+        : entry.filename.replace(/\.xls$/i, '.csv');
+      triggerFileDownload(content, filename, 'text/csv;charset=utf-8;');
+      notify('Downloaded snapshot', filename, 'success');
+    },
+    [state.inventory, state.stores, notify]
+  );
+
+  const placeOrder = useCallback(
+    (payload: PlaceOrderPayload): StockOrder | null => {
+      const store = state.stores.find((s) => s.id === payload.storeId);
+      if (!store) {
+        notify('Select a valid store', 'Choose a partner store before placing an order.', 'error');
+        return null;
+      }
+      if (payload.items.length === 0) {
+        notify('Order is empty', 'Add at least one SKU to submit the stock request.', 'warning');
+        return null;
+      }
+      const hasEvidence = Boolean(payload.approvalEvidenceImageUrl);
+      const reqType = normalizeRequestType(payload.requestType);
+
+      const now = new Date().toISOString();
+      const nowDate = new Date(now);
+      const resolved = resolveNextOrderNumber(state.settings, state.orders, nowDate);
+      const orderNumber = resolved.orderNumber;
+      const totalUnits = payload.items.reduce((sum, i) => sum + i.qty, 0);
+      const totalValue = Number(
+        payload.items.reduce((sum, i) => sum + i.qty * i.unitPrice, 0).toFixed(2)
+      );
+
+      const newOrder: StockOrder = {
+        id: makeId('ord'),
+        orderNumber,
+        storeId: store.id,
+        storeCode: store.code,
+        storeName: store.name,
+        storeRegion: store.region,
+        requestType: reqType,
+        status: 'Pending',
+        priority: payload.priority,
+        items: payload.items,
+        totalUnits,
+        totalValue,
+        notes: payload.notes.trim(),
+        stockDeducted: state.settings.deductStockOnOrderPlace,
+        ...(hasEvidence
+          ? {
+              approvalEvidenceImageUrl: payload.approvalEvidenceImageUrl,
+              approvalEvidenceImageName:
+                payload.approvalEvidenceImageName?.trim() || 'approval-evidence.jpg',
+              approvalEvidenceUploadedAt: now,
+              evidenceStatus: 'Pending Review' as const,
+            }
+          : {}),
+        createdAt: now,
+        updatedAt: now,
+        timeline: [
+          {
+            status: 'Pending',
+            timestamp: now,
+            note: hasEvidence
+              ? `${reqType} order submitted via Store Portal with approval evidence photo.`
+              : `${reqType} order submitted via Store Portal. Waiting for checking and approval evidence photo.`,
+            actor: store.contactName || store.name,
+          },
+        ],
+      };
+
+      const changedInventory: InventoryItem[] = [];
+
+      setState((prev) => {
+        const nextInventory = prev.settings.deductStockOnOrderPlace
+          ? prev.inventory.map((inv) => {
+              const line = payload.items.find((li) => li.sku === inv.sku);
+              if (!line) return inv;
+              const updated = {
+                ...inv,
+                stockQty: Math.max(0, inv.stockQty - line.qty),
+                updatedAt: now,
+              };
+              changedInventory.push(updated);
+              return updated;
+            })
+          : prev.inventory;
+
+        const autoLog = prev.settings.deductStockOnOrderPlace
+          ? createAutoCsvEntry(nextInventory, prev.settings, 'Auto-CSV (Order Placed)')
+          : null;
+
+        const orderAlert: WhatsAppNotification | null = prev.settings.notifyWarehouseOnNewOrder
+          ? {
+              id: makeId('wa'),
+              kind: 'new_order',
+              recipientLabel: `${prev.settings.warehouseName} (Warehouse)`,
+              recipientPhone: prev.settings.warehouseWhatsApp,
+              orderNumber,
+              subject: `New ${reqType} order ${orderNumber} from ${store.name}`,
+              message: formatNewOrderWhatsAppMessage(newOrder, prev.settings),
+              status: 'Pending',
+              createdAt: now,
+            }
+          : null;
+
+        return {
+          ...prev,
+          orders: [newOrder, ...prev.orders],
+          inventory: nextInventory,
+          exportLogs: autoLog ? [autoLog, ...prev.exportLogs].slice(0, 20) : prev.exportLogs,
+          notifications: orderAlert
+            ? [orderAlert, ...prev.notifications].slice(0, 60)
+            : prev.notifications,
+          settings: {
+            ...prev.settings,
+            orderNumberNextSeq: resolved.nextSeq,
+            orderNumberLastMonth: resolved.lastMonth,
+          },
+          lastSyncedAt: now,
+        };
+      });
+
+      saveOrderToCloud(newOrder).catch((err) => console.error('[Firestore] placeOrder:', err));
+      if (changedInventory.length > 0) {
+        syncInventoryBatchToCloud(changedInventory).catch((err) =>
+          console.error('[Firestore] deductStockOnOrderPlace:', err)
+        );
+      }
+
+      notify(
+        `${reqType} Order ${orderNumber} placed`,
+        resolved.wasReset
+          ? `Monthly counter reset · ${store.name}`
+          : state.settings.notifyWarehouseOnNewOrder
+            ? `${store.name} · WhatsApp alert queued for warehouse`
+            : `${store.name} · ${totalUnits} units requested`,
+        'success'
+      );
+      return newOrder;
+    },
+    [state.orders, state.settings, state.stores, createAutoCsvEntry, notify]
+  );
+
+  const updateOrderNumber = useCallback(
+    (orderId: string, newOrderNumber: string): { ok: boolean; error?: string } => {
+      const cleaned = newOrderNumber.trim();
+      if (!cleaned) {
+        return { ok: false, error: 'Order number cannot be empty.' };
+      }
+      const target = state.orders.find((o) => o.id === orderId);
+      if (!target) {
+        return { ok: false, error: 'Order not found.' };
+      }
+      const previous = target.orderNumber;
+      if (cleaned === previous) {
+        return { ok: true };
+      }
+      const duplicate = state.orders.some(
+        (o) => o.id !== orderId && o.orderNumber.trim().toUpperCase() === cleaned.toUpperCase()
+      );
+      if (duplicate) {
+        return { ok: false, error: `Order number "${cleaned}" is already in use.` };
+      }
+      const now = new Date().toISOString();
+      let updatedOrderRef: StockOrder | null = null;
+
+      setState((prev) => ({
+        ...prev,
+        orders: prev.orders.map((ord) => {
+          if (ord.id !== orderId) return ord;
+          const updated: StockOrder = {
+            ...ord,
+            orderNumber: cleaned,
+            updatedAt: now,
+            timeline: [
+              ...ord.timeline,
+              {
+                status: ord.status,
+                timestamp: now,
+                note: `Order number changed from ${previous} to ${cleaned}.`,
+                actor: 'Warehouse Desk',
+              },
+            ],
+          };
+          updatedOrderRef = updated;
+          return updated;
+        }),
+        notifications: prev.notifications.map((n) =>
+          n.orderNumber === previous
+            ? {
+                ...n,
+                orderNumber: cleaned,
+                subject: n.subject.replace(previous, cleaned),
+              }
+            : n
+        ),
+        lastSyncedAt: now,
+      }));
+
+      if (updatedOrderRef) {
+        saveOrderToCloud(updatedOrderRef).catch((err) =>
+          console.error('[Firestore] updateOrderNumber:', err)
+        );
+      }
+
+      notify('Order number updated', `${previous} → ${cleaned}`, 'success');
+      return { ok: true };
+    },
+    [state.orders, notify]
+  );
+
+  const updateOrderStatus = useCallback(
+    (
+      orderId: string,
+      nextStatus: OrderStatus,
+      note?: string,
+      carrier?: string,
+      trackingRef?: string
+    ) => {
+      const now = new Date().toISOString();
+      let updatedOrderRef: StockOrder | null = null;
+      const restoredInventory: InventoryItem[] = [];
+
+      setState((prev) => {
+        const target = prev.orders.find((o) => o.id === orderId);
+        if (!target || target.status === nextStatus) return prev;
+
+        let nextInventory = prev.inventory;
+        let autoLog: ExportLogEntry | null = null;
+        let stockDeducted = target.stockDeducted;
+
+        if ((nextStatus === 'Cancelled' || nextStatus === 'Declined') && target.stockDeducted) {
+          nextInventory = prev.inventory.map((inv) => {
+            const line = target.items.find((li) => li.sku === inv.sku);
+            if (!line) return inv;
+            const restored = {
+              ...inv,
+              stockQty: inv.stockQty + line.qty,
+              updatedAt: now,
+            };
+            restoredInventory.push(restored);
+            return restored;
+          });
+          stockDeducted = false;
+          autoLog = createAutoCsvEntry(
+            nextInventory,
+            prev.settings,
+            nextStatus === 'Declined'
+              ? 'Auto-CSV (Order Declined)'
+              : 'Auto-CSV (Order Cancelled)'
+          );
+        }
+
+        const defaultNotes: Record<OrderStatus, string> = {
+          Pending: 'Returned to pending queue.',
+          Checking: 'Order is being checked by the warehouse team.',
+          'Manager Approval': carrier
+            ? `Moved to Manager Approval (${carrier}${trackingRef ? ` · Ref ${trackingRef}` : ''}).`
+            : 'Checking complete — awaiting manager approval.',
+          Delivered: carrier
+            ? `Delivered via ${carrier}${trackingRef ? ` (Ref ${trackingRef})` : ''}.`
+            : 'Delivery confirmed at partner store.',
+          Declined: 'Order declined by warehouse and reserved stock restored.',
+          Cancelled: 'Order cancelled and reserved stock restored.',
+        };
+
+        const cleanedNote = note?.trim();
+
+        const updatedOrders = prev.orders.map((ord) => {
+          if (ord.id !== orderId) return ord;
+          const updated: StockOrder = {
+            ...ord,
+            status: nextStatus,
+            stockDeducted,
+            declineReason:
+              nextStatus === 'Declined'
+                ? cleanedNote || 'Declined by warehouse.'
+                : ord.declineReason,
+            carrier: carrier !== undefined ? carrier : ord.carrier,
+            trackingRef: trackingRef !== undefined ? trackingRef : ord.trackingRef,
+            updatedAt: now,
+            timeline: [
+              ...ord.timeline,
+              {
+                status: nextStatus,
+                timestamp: now,
+                note: cleanedNote || defaultNotes[nextStatus],
+                actor: 'Warehouse Desk',
+              },
+            ],
+          };
+          updatedOrderRef = updated;
+          return updated;
+        });
+
+        let statusAlert: WhatsAppNotification | null = null;
+        if (prev.settings.notifyStoresOnStockChange) {
+          const updatedOrder = updatedOrders.find((o) => o.id === orderId);
+          const store = prev.stores.find((s) => s.id === target.storeId);
+          if (updatedOrder) {
+            statusAlert = {
+              id: makeId('wa'),
+              kind: 'order_status',
+              recipientLabel: `${target.storeName} (${target.storeCode})`,
+              recipientPhone: store?.phone || '',
+              storeId: target.storeId,
+              orderNumber: target.orderNumber,
+              subject: `${target.orderNumber} updated to ${nextStatus}`,
+              message: formatOrderStatusWhatsAppMessage(updatedOrder, prev.settings),
+              status: 'Pending',
+              createdAt: now,
+            };
+          }
+        }
+
+        return {
+          ...prev,
+          orders: updatedOrders,
+          inventory: nextInventory,
+          exportLogs: autoLog ? [autoLog, ...prev.exportLogs].slice(0, 20) : prev.exportLogs,
+          notifications: statusAlert
+            ? [statusAlert, ...prev.notifications].slice(0, 60)
+            : prev.notifications,
+          lastSyncedAt: now,
+        };
+      });
+
+      if (updatedOrderRef) {
+        saveOrderToCloud(updatedOrderRef).catch((err) =>
+          console.error('[Firestore] updateOrderStatus:', err)
+        );
+      }
+      if (restoredInventory.length > 0) {
+        syncInventoryBatchToCloud(restoredInventory).catch((err) =>
+          console.error('[Firestore] restoreStockOnCancel:', err)
+        );
+      }
+
+      notify(`Status updated to ${nextStatus}`, 'Synced across active store views.', 'success');
+    },
+    [createAutoCsvEntry, notify]
+  );
+
+  const reviewOrderEvidence = useCallback(
+    (orderId: string, decision: 'Valid' | 'Invalid', note?: string) => {
+      const now = new Date().toISOString();
+      let updatedOrderRef: StockOrder | null = null;
+
+      setState((prev) => ({
+        ...prev,
+        orders: prev.orders.map((ord) => {
+          if (ord.id !== orderId) return ord;
+          const updated: StockOrder = {
+            ...ord,
+            evidenceStatus: decision,
+            evidenceReviewedAt: now,
+            evidenceReviewNote: note?.trim() || ord.evidenceReviewNote,
+            updatedAt: now,
+            timeline: [
+              ...ord.timeline,
+              {
+                status: ord.status,
+                timestamp: now,
+                note: `Approval evidence marked ${decision}${note?.trim() ? `: ${note.trim()}` : '.'}`,
+                actor: 'Warehouse Desk',
+              },
+            ],
+          };
+          updatedOrderRef = updated;
+          return updated;
+        }),
+        lastSyncedAt: now,
+      }));
+
+      if (updatedOrderRef) {
+        saveOrderToCloud(updatedOrderRef).catch((err) =>
+          console.error('[Firestore] reviewOrderEvidence:', err)
+        );
+      }
+      notify(`Evidence marked ${decision}`, undefined, decision === 'Valid' ? 'success' : 'warning');
+    },
+    [notify]
+  );
+
+  const replaceOrderEvidence = useCallback(
+    (orderId: string, imageUrl: string, imageName: string): boolean => {
+      const now = new Date().toISOString();
+      let updatedOrderRef: StockOrder | null = null;
+
+      setState((prev) => ({
+        ...prev,
+        orders: prev.orders.map((ord) => {
+          if (ord.id !== orderId) return ord;
+          const updated: StockOrder = {
+            ...ord,
+            approvalEvidenceImageUrl: imageUrl,
+            approvalEvidenceImageName: imageName.trim() || 'approval-evidence.jpg',
+            approvalEvidenceUploadedAt: now,
+            evidenceStatus: 'Pending Review',
+            updatedAt: now,
+          };
+          updatedOrderRef = updated;
+          return updated;
+        }),
+        lastSyncedAt: now,
+      }));
+
+      if (updatedOrderRef) {
+        saveOrderToCloud(updatedOrderRef).catch((err) =>
+          console.error('[Firestore] replaceOrderEvidence:', err)
+        );
+      }
+      notify('Evidence photo updated', imageName, 'success');
+      return true;
+    },
+    [notify]
+  );
+
+  const updateOrderItemQuantities = useCallback(
+    (orderId: string, updatedQuantities: Record<string, number>, reason: string): boolean => {
+      const target = state.orders.find((o) => o.id === orderId);
+      if (!target) return false;
+      const cleanedReason = reason.trim();
+      if (!cleanedReason) return false;
+
+      const changes: OrderQtyAdjustment[] = [];
+      const nextItems: OrderLineItem[] = target.items.map((item) => {
+        const rawNext = updatedQuantities[item.sku];
+        const nextQty =
+          rawNext === undefined ? item.qty : Math.max(0, Math.floor(Number(rawNext) || 0));
+        if (nextQty !== item.qty) {
+          changes.push({
+            sku: item.sku,
+            name: item.name,
+            previousQty: item.qty,
+            newQty: nextQty,
+          });
+        }
+        return {
+          ...item,
+          qty: nextQty,
+          originalQty: item.originalQty ?? item.qty,
+        };
+      });
+
+      if (changes.length === 0) return false;
+
+      const now = new Date().toISOString();
+      const totalUnits = nextItems.reduce((sum, i) => sum + i.qty, 0);
+      const totalValue = Number(
+        nextItems.reduce((sum, i) => sum + i.qty * i.unitPrice, 0).toFixed(2)
+      );
+      const summaryText = changes
+        .map((c) => `${c.sku}: ${c.previousQty} → ${c.newQty}`)
+        .join(', ');
+
+      let updatedOrderRef: StockOrder | null = null;
+      const changedInventory: InventoryItem[] = [];
+
+      setState((prev) => {
+        const currentOrder = prev.orders.find((o) => o.id === orderId);
+        if (!currentOrder) return prev;
+
+        let nextInventory = prev.inventory;
+        let autoLog: ExportLogEntry | null = null;
+
+        if (currentOrder.stockDeducted) {
+          const deltaBySku = new Map(
+            changes.map((c) => [c.sku.toUpperCase(), c.newQty - c.previousQty])
+          );
+          nextInventory = prev.inventory.map((inv) => {
+            const delta = deltaBySku.get(inv.sku.toUpperCase());
+            if (!delta) return inv;
+            const adjusted = {
+              ...inv,
+              stockQty: Math.max(0, inv.stockQty - delta),
+              updatedAt: now,
+            };
+            changedInventory.push(adjusted);
+            return adjusted;
+          });
+          autoLog = createAutoCsvEntry(
+            nextInventory,
+            prev.settings,
+            'Auto-CSV (Order Qty Adjusted)'
+          );
+        }
+
+        const updatedOrder: StockOrder = {
+          ...currentOrder,
+          items: nextItems,
+          totalUnits,
+          totalValue,
+          qtyChangeReason: cleanedReason,
+          qtyAdjustedAt: now,
+          updatedAt: now,
+          timeline: [
+            ...currentOrder.timeline,
+            {
+              status: currentOrder.status,
+              timestamp: now,
+              note: `Quantities adjusted (${summaryText}). Reason: ${cleanedReason}`,
+              actor: 'Warehouse Desk',
+            },
+          ],
+        };
+        updatedOrderRef = updatedOrder;
+
+        const store = prev.stores.find((s) => s.id === currentOrder.storeId);
+        const qtyAlert: WhatsAppNotification | null = prev.settings.notifyStoresOnStockChange
+          ? {
+              id: makeId('wa'),
+              kind: 'qty_adjusted',
+              recipientLabel: `${currentOrder.storeName} (${currentOrder.storeCode})`,
+              recipientPhone: store?.phone || '',
+              storeId: currentOrder.storeId,
+              orderNumber: currentOrder.orderNumber,
+              subject: `${currentOrder.orderNumber} quantities adjusted`,
+              message: formatQtyAdjustmentWhatsAppMessage(
+                updatedOrder,
+                changes,
+                cleanedReason,
+                prev.settings
+              ),
+              status: 'Pending',
+              createdAt: now,
+            }
+          : null;
+
+        return {
+          ...prev,
+          orders: prev.orders.map((o) => (o.id === orderId ? updatedOrder : o)),
+          inventory: nextInventory,
+          exportLogs: autoLog ? [autoLog, ...prev.exportLogs].slice(0, 20) : prev.exportLogs,
+          notifications: qtyAlert
+            ? [qtyAlert, ...prev.notifications].slice(0, 60)
+            : prev.notifications,
+          lastSyncedAt: now,
+        };
+      });
+
+      if (updatedOrderRef) {
+        saveOrderToCloud(updatedOrderRef).catch((err) =>
+          console.error('[Firestore] updateOrderItemQuantities:', err)
+        );
+      }
+      if (changedInventory.length > 0) {
+        syncInventoryBatchToCloud(changedInventory).catch((err) =>
+          console.error('[Firestore] adjustStockQtyBatch:', err)
+        );
+      }
+
+      notify(
+        `Quantities updated for ${target.orderNumber}`,
+        state.settings.notifyStoresOnStockChange
+          ? 'Store updated in real time & WhatsApp alert queued.'
+          : 'Updated order synced across active views.',
+        'success'
+      );
+      return true;
+    },
+    [state.orders, state.settings.notifyStoresOnStockChange, createAutoCsvEntry, notify]
+  );
+
+  const eraseOrder = useCallback(
+    (orderId: string, reason: string, restoreStock: boolean): boolean => {
+      const cleanedReason = reason.trim();
+      if (!cleanedReason) {
+        notify('Reason required', 'Enter a reason before erasing this order.', 'warning');
+        return false;
+      }
+
+      const target = state.orders.find((o) => o.id === orderId);
+      if (!target) return false;
+
+      const now = new Date().toISOString();
+      const shouldRestore =
+        restoreStock &&
+        target.stockDeducted &&
+        target.status !== 'Declined' &&
+        target.status !== 'Cancelled';
+
+      const restoredInventory: InventoryItem[] = [];
+
+      setState((prev) => {
+        const currentOrder = prev.orders.find((o) => o.id === orderId);
+        if (!currentOrder) return prev;
+
+        const doRestore =
+          restoreStock &&
+          currentOrder.stockDeducted &&
+          currentOrder.status !== 'Declined' &&
+          currentOrder.status !== 'Cancelled';
+
+        let nextInventory = prev.inventory;
+        let stockChanged = false;
+        if (doRestore) {
+          const restoreBySku = new Map<string, number>();
+          for (const item of currentOrder.items) {
+            const key = item.sku.toUpperCase();
+            restoreBySku.set(key, (restoreBySku.get(key) || 0) + item.qty);
+          }
+          nextInventory = prev.inventory.map((inv) => {
+            const delta = restoreBySku.get(inv.sku.toUpperCase());
+            if (!delta) return inv;
+            stockChanged = true;
+            const restored = { ...inv, stockQty: inv.stockQty + delta, updatedAt: now };
+            restoredInventory.push(restored);
+            return restored;
+          });
+        }
+
+        const erasedRecord: ErasedOrderRecord = {
+          id: makeId('del'),
