@@ -12,7 +12,7 @@ import {
   ShieldCheck,
   ShieldAlert,
 } from 'lucide-react';
-import { ORDER_FLOW, OrderStatus, StockOrder } from '../types';
+import { ORDER_FLOW, OrderStatus, RequestType, StockOrder } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { useWarehouse } from '../context/WarehouseContext';
 import {
@@ -34,6 +34,20 @@ interface OrderDetailDrawerProps {
   order: StockOrder | null;
   onClose: () => void;
   readOnly?: boolean;
+}
+
+type FlowStage = Exclude<OrderStatus, 'Cancelled' | 'Declined'>;
+
+const EA_FLOW: FlowStage[] = ['Pending', 'Checking', 'Delivered'];
+
+function getRequestTypeLabel(type?: RequestType): RequestType {
+  return type === 'RETUR' ? 'RETUR' : 'EA';
+}
+
+function getRequestTypeBadgeClass(type?: RequestType): string {
+  return getRequestTypeLabel(type) === 'RETUR'
+    ? 'bg-rose-50 text-rose-700 border-rose-200'
+    : 'bg-amber-50 text-amber-800 border-amber-200';
 }
 
 export function OrderDetailDrawer({ order, onClose, readOnly = false }: OrderDetailDrawerProps) {
@@ -63,6 +77,10 @@ export function OrderDetailDrawer({ order, onClose, readOnly = false }: OrderDet
 
   if (!order || !isAdmin) return null;
 
+  const requestType = getRequestTypeLabel(order.requestType);
+  const isReturn = requestType === 'RETUR';
+  const activeFlow: FlowStage[] = isReturn ? [...ORDER_FLOW] : EA_FLOW;
+
   const canAdjustQty =
     !readOnly &&
     (order.status === 'Pending' ||
@@ -88,12 +106,16 @@ export function OrderDetailDrawer({ order, onClose, readOnly = false }: OrderDet
     formatOrderStatusWhatsAppMessage(order, settings)
   );
 
-  const currentStepIdx = ORDER_FLOW.indexOf(
-    order.status as Exclude<OrderStatus, 'Cancelled' | 'Declined'>
-  );
+  const rawStepIdx = activeFlow.indexOf(order.status as FlowStage);
+  const currentStepIdx =
+    rawStepIdx >= 0
+      ? rawStepIdx
+      : !isReturn && order.status === 'Manager Approval'
+        ? activeFlow.indexOf('Checking')
+        : -1;
   const nextStatus =
-    currentStepIdx >= 0 && currentStepIdx < ORDER_FLOW.length - 1
-      ? ORDER_FLOW[currentStepIdx + 1]
+    currentStepIdx >= 0 && currentStepIdx < activeFlow.length - 1
+      ? activeFlow[currentStepIdx + 1]
       : null;
 
   const handleAdvance = () => {
@@ -136,8 +158,18 @@ export function OrderDetailDrawer({ order, onClose, readOnly = false }: OrderDet
     setNumberError('');
   };
 
+  const formatTimelineNote = (evNote: string) => {
+    if (isReturn) return evNote;
+    return evNote.replace(/ and approval evidence photo/gi, '');
+  };
+
   return (
-    <div className="fixed inset-0 z-50 flex justify-end no-print" role="dialog" aria-modal="true" aria-label={`Order ${order.orderNumber}`}>
+    <div
+      className="fixed inset-0 z-50 flex justify-end no-print"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Order ${order.orderNumber}`}
+    >
       <div
         className="fixed inset-0 bg-slate-950/40"
         onClick={onClose}
@@ -185,7 +217,7 @@ export function OrderDetailDrawer({ order, onClose, readOnly = false }: OrderDet
                       setNumberDraft(order.orderNumber);
                       setNumberError('');
                     }}
-                    className="px-2 py-1 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+                    className="px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
                   >
                     Cancel
                   </button>
@@ -199,6 +231,13 @@ export function OrderDetailDrawer({ order, onClose, readOnly = false }: OrderDet
                 <h2 className="text-lg font-semibold font-mono text-slate-900">
                   {order.orderNumber}
                 </h2>
+                <span
+                  className={`px-1.5 py-0.5 text-[10px] font-semibold rounded border ${getRequestTypeBadgeClass(
+                    order.requestType
+                  )}`}
+                >
+                  {requestType}
+                </span>
                 {!readOnly && (
                   <button
                     type="button"
@@ -240,7 +279,12 @@ export function OrderDetailDrawer({ order, onClose, readOnly = false }: OrderDet
         <div className="flex-1 overflow-y-auto divide-y divide-slate-200">
           {/* Progress Tracker */}
           <section className="px-6 py-5">
-            <h3 className="text-xs font-semibold text-slate-500 mb-4">Fulfillment Progress</h3>
+            <div className="flex items-center justify-between gap-2 mb-4">
+              <h3 className="text-xs font-semibold text-slate-500">Fulfillment Progress</h3>
+              <span className="text-[11px] text-slate-400">
+                {isReturn ? '4-step RETUR flow' : '3-step EA flow'}
+              </span>
+            </div>
             {order.status === 'Declined' ? (
               <div className="space-y-1">
                 <p className="text-sm font-medium text-red-700">
@@ -257,8 +301,12 @@ export function OrderDetailDrawer({ order, onClose, readOnly = false }: OrderDet
                 This order was cancelled. Any reserved warehouse inventory has been restored.
               </p>
             ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                {ORDER_FLOW.map((step, idx) => {
+              <div
+                className={`grid grid-cols-2 ${
+                  isReturn ? 'sm:grid-cols-4' : 'sm:grid-cols-3'
+                } gap-2`}
+              >
+                {activeFlow.map((step, idx) => {
                   const completed = idx < currentStepIdx;
                   const active = idx === currentStepIdx;
                   return (
@@ -275,7 +323,7 @@ export function OrderDetailDrawer({ order, onClose, readOnly = false }: OrderDet
                         >
                           {completed ? <Check className="w-3 h-3" /> : idx + 1}
                         </div>
-                        {idx < ORDER_FLOW.length - 1 && (
+                        {idx < activeFlow.length - 1 && (
                           <div
                             className={`h-px flex-1 ${
                               completed ? 'bg-emerald-600' : 'bg-slate-200'
@@ -306,13 +354,13 @@ export function OrderDetailDrawer({ order, onClose, readOnly = false }: OrderDet
             )}
           </section>
 
-          {/* Approval Evidence Verification (Read-only photo from requester) */}
+          {/* Approval Evidence Verification */}
           <section className="px-6 py-5 border-b border-slate-200">
             <div className="flex items-center justify-between gap-2 mb-3">
               <h3 className="text-xs font-semibold text-slate-700">
                 Requester Approval Evidence
               </h3>
-              {order.approvalEvidenceImageUrl && (
+              {isReturn && order.approvalEvidenceImageUrl ? (
                 <span
                   className={`text-xs font-semibold ${
                     order.evidenceStatus === 'Valid'
@@ -324,10 +372,16 @@ export function OrderDetailDrawer({ order, onClose, readOnly = false }: OrderDet
                 >
                   {order.evidenceStatus || 'Pending Review'}
                 </span>
-              )}
+              ) : !isReturn ? (
+                <span className="text-xs font-medium text-slate-400">Not required</span>
+              ) : null}
             </div>
 
-            {!order.approvalEvidenceImageUrl ? (
+            {!isReturn ? (
+              <p className="text-xs text-slate-500">
+                Not required for EA orders. EA requests proceed directly from Checking to Delivered.
+              </p>
+            ) : !order.approvalEvidenceImageUrl ? (
               <p className="text-xs text-slate-500">
                 No approval evidence photo was attached by the requester for this order.
               </p>
@@ -417,131 +471,133 @@ export function OrderDetailDrawer({ order, onClose, readOnly = false }: OrderDet
             order.status !== 'Delivered' &&
             order.status !== 'Cancelled' &&
             order.status !== 'Declined' && (
-            <section className="px-6 py-5 bg-slate-50/60">
-              <h3 className="text-xs font-semibold text-slate-700 mb-3">Update Fulfillment Status</h3>
-              {nextStatus === 'Delivered' && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
-                  <div>
-                    <label className="block text-xs text-slate-600 mb-1" htmlFor="dispatch-carrier">
-                      Carrier / Vehicle
-                    </label>
-                    <input
-                      id="dispatch-carrier"
-                      type="text"
-                      value={carrier}
-                      onChange={(e) => setCarrier(e.target.value)}
-                      placeholder="e.g. MetroFreight Van #2"
-                      className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs text-slate-600 mb-1" htmlFor="dispatch-ref">
-                      Tracking / Manifest Ref
-                    </label>
-                    <input
-                      id="dispatch-ref"
-                      type="text"
-                      value={trackingRef}
-                      onChange={(e) => setTrackingRef(e.target.value)}
-                      placeholder="e.g. MF-90214"
-                      className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
-                    />
-                  </div>
-                </div>
-              )}
-              <div>
-                <label className="block text-xs text-slate-600 mb-1" htmlFor="status-note">
-                  Status Note (optional)
-                </label>
-                <input
-                  id="status-note"
-                  type="text"
-                  value={note}
-                  onChange={(e) => setNote(e.target.value)}
-                  placeholder="Visible to store immediately..."
-                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
-                />
-              </div>
-
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-                {confirmAction === null ? (
-                  <>
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      {nextStatus && (
-                        <button
-                          type="button"
-                          onClick={handleAdvance}
-                          className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-blue-700 rounded-md hover:bg-blue-800 transition-colors cursor-pointer"
-                        >
-                          Advance to {nextStatus}
-                          <ArrowRight className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                      {(order.status === 'Pending' ||
-                        order.status === 'Checking' ||
-                        order.status === 'Manager Approval') && (
-                        <button
-                          type="button"
-                          onClick={() => setConfirmAction('decline')}
-                          className="px-3.5 py-2 text-xs font-medium text-red-700 bg-white border border-red-200 rounded-md hover:bg-red-50 transition-colors cursor-pointer"
-                        >
-                          Decline Order
-                        </button>
-                      )}
+              <section className="px-6 py-5 bg-slate-50/60">
+                <h3 className="text-xs font-semibold text-slate-700 mb-3">
+                  Update Fulfillment Status
+                </h3>
+                {nextStatus === 'Delivered' && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
+                    <div>
+                      <label className="block text-xs text-slate-600 mb-1" htmlFor="dispatch-carrier">
+                        Carrier / Vehicle
+                      </label>
+                      <input
+                        id="dispatch-carrier"
+                        type="text"
+                        value={carrier}
+                        onChange={(e) => setCarrier(e.target.value)}
+                        placeholder="e.g. MetroFreight Van #2"
+                        className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+                      />
                     </div>
-
-                    {(order.status === 'Checking' || order.status === 'Manager Approval') && (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmAction('cancel')}
-                        className="text-xs font-medium text-red-700 hover:underline cursor-pointer"
-                      >
-                        Cancel order
-                      </button>
-                    )}
-                  </>
-                ) : confirmAction === 'decline' ? (
-                  <div className="flex flex-wrap items-center gap-2.5 w-full">
-                    <span className="text-xs text-red-700">
-                      Decline this request and restore reserved stock?
-                    </span>
-                    <button
-                      type="button"
-                      onClick={handleDecline}
-                      className="px-3.5 py-1.5 text-xs font-medium text-white bg-red-600 rounded-md hover:bg-red-700 cursor-pointer"
-                    >
-                      Confirm Decline
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmAction(null)}
-                      className="px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
-                    >
-                      Keep
-                    </button>
-                  </div>
-                ) : (
-                  <div className="flex flex-wrap items-center gap-2.5 w-full">
-                    <span className="text-xs text-red-700">Confirm cancel?</span>
-                    <button
-                      type="button"
-                      onClick={handleCancel}
-                      className="px-3.5 py-1.5 text-xs font-medium text-white bg-red-600 rounded-md hover:bg-red-700 cursor-pointer"
-                    >
-                      Yes, cancel
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmAction(null)}
-                      className="px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
-                    >
-                      Keep
-                    </button>
+                    <div>
+                      <label className="block text-xs text-slate-600 mb-1" htmlFor="dispatch-ref">
+                        Tracking / Manifest Ref
+                      </label>
+                      <input
+                        id="dispatch-ref"
+                        type="text"
+                        value={trackingRef}
+                        onChange={(e) => setTrackingRef(e.target.value)}
+                        placeholder="e.g. MF-90214"
+                        className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+                      />
+                    </div>
                   </div>
                 )}
-              </div>
-            </section>
-          )}
+                <div>
+                  <label className="block text-xs text-slate-600 mb-1" htmlFor="status-note">
+                    Status Note (optional)
+                  </label>
+                  <input
+                    id="status-note"
+                    type="text"
+                    value={note}
+                    onChange={(e) => setNote(e.target.value)}
+                    placeholder="Visible to store immediately..."
+                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+                  {confirmAction === null ? (
+                    <>
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        {nextStatus && (
+                          <button
+                            type="button"
+                            onClick={handleAdvance}
+                            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-blue-700 rounded-md hover:bg-blue-800 transition-colors cursor-pointer"
+                          >
+                            Advance to {nextStatus}
+                            <ArrowRight className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {(order.status === 'Pending' ||
+                          order.status === 'Checking' ||
+                          order.status === 'Manager Approval') && (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmAction('decline')}
+                            className="px-3.5 py-2 text-xs font-medium text-red-700 bg-white border border-red-200 rounded-md hover:bg-red-50 transition-colors cursor-pointer"
+                          >
+                            Decline Order
+                          </button>
+                        )}
+                      </div>
+
+                      {(order.status === 'Checking' || order.status === 'Manager Approval') && (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmAction('cancel')}
+                          className="text-xs font-medium text-red-700 hover:underline cursor-pointer"
+                        >
+                          Cancel order
+                        </button>
+                      )}
+                    </>
+                  ) : confirmAction === 'decline' ? (
+                    <div className="flex flex-wrap items-center gap-2.5 w-full">
+                      <span className="text-xs text-red-700">
+                        Decline this request and restore reserved stock?
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleDecline}
+                        className="px-3.5 py-1.5 text-xs font-medium text-white bg-red-600 rounded-md hover:bg-red-700 cursor-pointer"
+                      >
+                        Confirm Decline
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmAction(null)}
+                        className="px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+                      >
+                        Keep
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-2.5 w-full">
+                      <span className="text-xs text-red-700">Confirm cancel?</span>
+                      <button
+                        type="button"
+                        onClick={handleCancel}
+                        className="px-3.5 py-1.5 text-xs font-medium text-white bg-red-600 rounded-md hover:bg-red-700 cursor-pointer"
+                      >
+                        Yes, cancel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmAction(null)}
+                        className="px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+                      >
+                        Keep
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </section>
+            )}
 
           {/* Requested Line Items */}
           <section className="px-6 py-5">
@@ -679,7 +735,7 @@ export function OrderDetailDrawer({ order, onClose, readOnly = false }: OrderDet
                         {formatTimestamp(ev.timestamp)}
                       </span>
                     </div>
-                    <p className="text-xs text-slate-700 mt-0.5">{ev.note}</p>
+                    <p className="text-xs text-slate-700 mt-0.5">{formatTimelineNote(ev.note)}</p>
                     <p className="text-[11px] text-slate-400 mt-0.5">{ev.actor}</p>
                   </div>
                 </li>
@@ -762,7 +818,7 @@ export function OrderDetailDrawer({ order, onClose, readOnly = false }: OrderDet
         />
       )}
 
-      {evidencePreviewOpen && order.approvalEvidenceImageUrl && (
+      {evidencePreviewOpen && isReturn && order.approvalEvidenceImageUrl && (
         <div
           className="fixed inset-0 z-[60] flex items-center justify-center p-4"
           role="dialog"
