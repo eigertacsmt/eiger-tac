@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Search, Trash2 } from 'lucide-react';
-import { EvidenceStatus, ORDER_FLOW, OrderStatus, StockOrder } from '../types';
+import { EvidenceStatus, ORDER_FLOW, OrderStatus, RequestType, StockOrder } from '../types';
 import { useWarehouse } from '../context/WarehouseContext';
 import {
   formatCurrency,
@@ -23,6 +23,7 @@ interface OrdersViewProps {
 }
 
 type StatusFilter = 'All' | OrderStatus;
+type TypeFilter = 'All' | RequestType;
 type EvidenceFilter = 'All' | EvidenceStatus | 'Missing';
 
 const FILTER_TABS: StatusFilter[] = [
@@ -35,10 +36,27 @@ const FILTER_TABS: StatusFilter[] = [
   'Cancelled',
 ];
 
+const EA_FLOW: Exclude<OrderStatus, 'Cancelled' | 'Declined'>[] = [
+  'Pending',
+  'Checking',
+  'Delivered',
+];
+
+function getRequestTypeLabel(type?: RequestType): RequestType {
+  return type === 'RETUR' ? 'RETUR' : 'EA';
+}
+
+function getRequestTypeBadgeClass(type?: RequestType): string {
+  return getRequestTypeLabel(type) === 'RETUR'
+    ? 'bg-rose-50 text-rose-700 border-rose-200'
+    : 'bg-amber-50 text-amber-800 border-amber-200';
+}
+
 export function OrdersView({ onSelectOrder }: OrdersViewProps) {
   const { orders, stores, settings, updateOrderStatus, eraseOrder, eraseAllOrders } =
     useWarehouse();
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('All');
+  const [typeFilter, setTypeFilter] = useState<TypeFilter>('All');
   const [storeFilter, setStoreFilter] = useState<string>('All');
   const [evidenceFilter, setEvidenceFilter] = useState<EvidenceFilter>('All');
   const [query, setQuery] = useState('');
@@ -57,15 +75,30 @@ export function OrdersView({ onSelectOrder }: OrdersViewProps) {
     [orders]
   );
 
+  const countByType = useMemo(() => {
+    let ea = 0;
+    let retur = 0;
+    for (const o of orders) {
+      if (getRequestTypeLabel(o.requestType) === 'RETUR') retur += 1;
+      else ea += 1;
+    }
+    return { All: orders.length, EA: ea, RETUR: retur };
+  }, [orders]);
+
   const filteredOrders = useMemo(() => {
     const q = query.trim().toLowerCase();
     return orders.filter((ord) => {
+      const ordType = getRequestTypeLabel(ord.requestType);
+      if (typeFilter !== 'All' && ordType !== typeFilter) return false;
       if (statusFilter !== 'All' && ord.status !== statusFilter) return false;
       if (storeFilter !== 'All' && ord.storeId !== storeFilter) return false;
       if (evidenceFilter !== 'All') {
         if (evidenceFilter === 'Missing') {
           if (ord.approvalEvidenceImageUrl) return false;
-        } else if ((ord.evidenceStatus || (ord.approvalEvidenceImageUrl ? 'Pending Review' : '')) !== evidenceFilter) {
+        } else if (
+          (ord.evidenceStatus || (ord.approvalEvidenceImageUrl ? 'Pending Review' : '')) !==
+          evidenceFilter
+        ) {
           return false;
         }
       }
@@ -73,6 +106,7 @@ export function OrdersView({ onSelectOrder }: OrdersViewProps) {
       if (!q) return true;
       return (
         ord.orderNumber.toLowerCase().includes(q) ||
+        ordType.toLowerCase().includes(q) ||
         ord.storeName.toLowerCase().includes(q) ||
         ord.storeCode.toLowerCase().includes(q) ||
         ord.items.some(
@@ -80,7 +114,7 @@ export function OrdersView({ onSelectOrder }: OrdersViewProps) {
         )
       );
     });
-  }, [orders, statusFilter, storeFilter, evidenceFilter, query, dateRange]);
+  }, [orders, typeFilter, statusFilter, storeFilter, evidenceFilter, query, dateRange]);
 
   const totalPages = Math.max(1, Math.ceil(filteredOrders.length / pageSize));
   const safePage = Math.min(currentPage, totalPages);
@@ -103,10 +137,29 @@ export function OrdersView({ onSelectOrder }: OrdersViewProps) {
     return counts;
   }, [orders]);
 
-  const getNextStatus = (status: OrderStatus): OrderStatus | null => {
-    const idx = ORDER_FLOW.indexOf(status as Exclude<OrderStatus, 'Cancelled' | 'Declined'>);
-    if (idx === -1 || idx >= ORDER_FLOW.length - 1) return null;
-    return ORDER_FLOW[idx + 1];
+  const getNextStatus = (order: StockOrder): OrderStatus | null => {
+    const flow = getRequestTypeLabel(order.requestType) === 'RETUR' ? ORDER_FLOW : EA_FLOW;
+    const idx = flow.indexOf(order.status as Exclude<OrderStatus, 'Cancelled' | 'Declined'>);
+    if (idx === -1 || idx >= flow.length - 1) return null;
+    return flow[idx + 1];
+  };
+
+  const hasActiveFilters =
+    typeFilter !== 'All' ||
+    statusFilter !== 'All' ||
+    storeFilter !== 'All' ||
+    evidenceFilter !== 'All' ||
+    Boolean(query.trim()) ||
+    isDateFilterActive(dateRange);
+
+  const resetFilters = () => {
+    setTypeFilter('All');
+    setStatusFilter('All');
+    setStoreFilter('All');
+    setEvidenceFilter('All');
+    setQuery('');
+    setDateRange(DEFAULT_DATE_RANGE);
+    setCurrentPage(1);
   };
 
   return (
@@ -130,7 +183,7 @@ export function OrdersView({ onSelectOrder }: OrdersViewProps) {
                 setQuery(e.target.value);
                 setCurrentPage(1);
               }}
-              placeholder="Search order, store, SKU..."
+              placeholder="Search order, type, store, SKU..."
               aria-label="Search orders"
               className="pl-9 pr-3 py-2 w-60 text-sm bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
             />
@@ -191,32 +244,71 @@ export function OrdersView({ onSelectOrder }: OrdersViewProps) {
         </div>
       </div>
 
-      {/* Segmented Status Filter */}
+      {/* Segmented Type & Status Filter */}
       <div className="overflow-x-auto pb-1">
-        <div className="inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
-          {FILTER_TABS.map((tab) => {
-            const active = statusFilter === tab;
-            return (
-              <button
-                key={tab}
-                type="button"
-                onClick={() => {
-                  setStatusFilter(tab);
-                  setCurrentPage(1);
-                }}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  active
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {tab}{' '}
-                <span className="font-mono tabular-nums text-slate-400 ml-1">
-                  {countByStatus[tab]}
-                </span>
-              </button>
-            );
-          })}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg shrink-0">
+            {(
+              [
+                { id: 'All', label: 'All Types', count: countByType.All },
+                { id: 'EA', label: 'EA', count: countByType.EA },
+                { id: 'RETUR', label: 'RETUR', count: countByType.RETUR },
+              ] as { id: TypeFilter; label: string; count: number }[]
+            ).map((t) => {
+              const active = typeFilter === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => {
+                    setTypeFilter(t.id);
+                    if (t.id === 'EA' && statusFilter === 'Manager Approval') {
+                      setStatusFilter('All');
+                    }
+                    setCurrentPage(1);
+                  }}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    active
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {t.label}{' '}
+                  <span className="font-mono tabular-nums text-slate-400 ml-1">
+                    {t.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg shrink-0">
+            {FILTER_TABS.filter((tab) => !(typeFilter === 'EA' && tab === 'Manager Approval')).map(
+              (tab) => {
+                const active = statusFilter === tab;
+                return (
+                  <button
+                    key={tab}
+                    type="button"
+                    onClick={() => {
+                      setStatusFilter(tab);
+                      setCurrentPage(1);
+                    }}
+                    className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      active
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {tab}{' '}
+                    <span className="font-mono tabular-nums text-slate-400 ml-1">
+                      {countByStatus[tab]}
+                    </span>
+                  </button>
+                );
+              }
+            )}
+          </div>
         </div>
       </div>
 
@@ -228,16 +320,10 @@ export function OrdersView({ onSelectOrder }: OrdersViewProps) {
             <p className="text-xs text-slate-500 mt-1">
               Try clearing your filters or search query.
             </p>
-            {(statusFilter !== 'All' || storeFilter !== 'All' || query || isDateFilterActive(dateRange)) && (
+            {hasActiveFilters && (
               <button
                 type="button"
-                onClick={() => {
-                  setStatusFilter('All');
-                  setStoreFilter('All');
-                  setQuery('');
-                  setDateRange(DEFAULT_DATE_RANGE);
-                  setCurrentPage(1);
-                }}
+                onClick={resetFilters}
                 className="mt-4 px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 cursor-pointer"
               >
                 Reset filters
@@ -262,20 +348,30 @@ export function OrdersView({ onSelectOrder }: OrdersViewProps) {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {visibleOrders.map((order) => {
-                  const next = getNextStatus(order.status);
+                  const ordType = getRequestTypeLabel(order.requestType);
+                  const next = getNextStatus(order);
                   return (
                     <tr
                       key={order.id}
                       className="hover:bg-slate-50/80 transition-colors"
                     >
                       <td className="py-3 px-6 whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() => onSelectOrder(order.id)}
-                          className="font-mono text-xs font-semibold text-blue-700 hover:underline cursor-pointer"
-                        >
-                          {order.orderNumber}
-                        </button>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => onSelectOrder(order.id)}
+                            className="font-mono text-xs font-semibold text-blue-700 hover:underline cursor-pointer"
+                          >
+                            {order.orderNumber}
+                          </button>
+                          <span
+                            className={`px-1.5 py-0.5 text-[10px] font-semibold rounded border ${getRequestTypeBadgeClass(
+                              order.requestType
+                            )}`}
+                          >
+                            {ordType}
+                          </span>
+                        </div>
                         {order.priority === 'Urgent' && (
                           <div className="text-[11px] font-medium text-red-700">Urgent</div>
                         )}
@@ -316,7 +412,9 @@ export function OrdersView({ onSelectOrder }: OrdersViewProps) {
                             {order.evidenceStatus || 'Pending Review'}
                           </button>
                         ) : (
-                          <span className="text-slate-400">No photo</span>
+                          <span className="text-slate-400">
+                            {ordType === 'EA' ? 'Not required' : 'No photo'}
+                          </span>
                         )}
                       </td>
                       <td className="py-3 px-4 whitespace-nowrap">
@@ -436,3 +534,4 @@ export function OrdersView({ onSelectOrder }: OrdersViewProps) {
     </div>
   );
 }
+```[cite: 2, 4, 5]
