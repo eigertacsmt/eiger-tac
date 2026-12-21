@@ -15,7 +15,7 @@ import {
   Phone,
   Info,
 } from 'lucide-react';
-import { OrderPriority, OrderStatus, StockOrder } from '../types';
+import { OrderPriority, OrderStatus, RequestType, StockOrder } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { useWarehouse } from '../context/WarehouseContext';
 import {
@@ -53,6 +53,7 @@ type TrackStatusFilter =
   | 'Delivered'
   | 'Declined'
   | 'Cancelled';
+type TrackTypeFilter = 'All' | RequestType;
 type TrackPriorityFilter = 'All' | OrderPriority;
 type TrackAdjustedFilter = 'All' | 'Adjusted';
 type TrackSort = 'newest' | 'oldest' | 'value-desc' | 'value-asc' | 'units-desc';
@@ -75,6 +76,16 @@ function getPortalStatusLabel(status: OrderStatus): Exclude<TrackStatusFilter, '
 
 function getPortalStepIndex(status: OrderStatus): number {
   return PORTAL_ORDER_FLOW.indexOf(status as (typeof PORTAL_ORDER_FLOW)[number]);
+}
+
+function getRequestTypeLabel(type?: RequestType): string {
+  return type === 'RETUR' ? 'RETUR' : 'EA';
+}
+
+function getRequestTypeBadgeClass(type?: RequestType): string {
+  return type === 'RETUR'
+    ? 'bg-rose-50 text-rose-700 border-rose-200'
+    : 'bg-amber-50 text-amber-800 border-amber-200';
 }
 
 interface StorePortalViewProps {
@@ -105,6 +116,7 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
   const [catalogPageSize, setCatalogPageSize] = useState(25);
   const [trackSearch, setTrackSearch] = useState('');
   const [trackStatusFilter, setTrackStatusFilter] = useState<TrackStatusFilter>('All');
+  const [trackTypeFilter, setTrackTypeFilter] = useState<TrackTypeFilter>('All');
   const [trackPriorityFilter, setTrackPriorityFilter] = useState<TrackPriorityFilter>('All');
   const [trackAdjustedFilter, setTrackAdjustedFilter] = useState<TrackAdjustedFilter>('All');
   const [trackSort, setTrackSort] = useState<TrackSort>('newest');
@@ -112,6 +124,7 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
   const [trackPage, setTrackPage] = useState(1);
   const [trackPageSize, setTrackPageSize] = useState(10);
   const [cart, setCart] = useState<Record<string, number>>({});
+  const [requestType, setRequestType] = useState<RequestType>('EA');
   const [priority, setPriority] = useState<OrderPriority>('Standard');
   const [notes, setNotes] = useState('');
   const [reuploadOrderId, setReuploadOrderId] = useState<string | null>(null);
@@ -236,9 +249,20 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
     return counts;
   }, [storeOrders]);
 
+  const trackTypeCounts = useMemo(() => {
+    let ea = 0;
+    let retur = 0;
+    for (const o of storeOrders) {
+      if (o.requestType === 'RETUR') retur += 1;
+      else ea += 1;
+    }
+    return { All: storeOrders.length, EA: ea, RETUR: retur };
+  }, [storeOrders]);
+
   const hasTrackFilters =
     Boolean(trackSearch.trim()) ||
     trackStatusFilter !== 'All' ||
+    trackTypeFilter !== 'All' ||
     trackPriorityFilter !== 'All' ||
     trackAdjustedFilter !== 'All' ||
     trackSort !== 'newest' ||
@@ -247,6 +271,7 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
   const resetTrackFilters = () => {
     setTrackSearch('');
     setTrackStatusFilter('All');
+    setTrackTypeFilter('All');
     setTrackPriorityFilter('All');
     setTrackAdjustedFilter('All');
     setTrackSort('newest');
@@ -258,13 +283,16 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
     const q = trackSearch.trim().toLowerCase();
     const list = storeOrders.filter((ord) => {
       const portalStatus = getPortalStatusLabel(ord.status);
+      const ordType = getRequestTypeLabel(ord.requestType);
       if (trackStatusFilter !== 'All' && portalStatus !== trackStatusFilter) return false;
+      if (trackTypeFilter !== 'All' && ordType !== trackTypeFilter) return false;
       if (trackPriorityFilter !== 'All' && ord.priority !== trackPriorityFilter) return false;
       if (trackAdjustedFilter === 'Adjusted' && !ord.qtyChangeReason) return false;
       if (!matchesDateRange(ord.createdAt, trackDateRange)) return false;
       if (!q) return true;
       return (
         ord.orderNumber.toLowerCase().includes(q) ||
+        ordType.toLowerCase().includes(q) ||
         ord.status.toLowerCase().includes(q) ||
         portalStatus.toLowerCase().includes(q) ||
         ord.priority.toLowerCase().includes(q) ||
@@ -297,6 +325,7 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
     storeOrders,
     trackSearch,
     trackStatusFilter,
+    trackTypeFilter,
     trackPriorityFilter,
     trackAdjustedFilter,
     trackSort,
@@ -354,6 +383,7 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
     if (!selectedStore || cartLines.length === 0) return;
     const created = placeOrder({
       storeId: selectedStore.id,
+      requestType,
       priority,
       notes,
       items: cartLines.map(({ sku, name, unit, qty, unitPrice }) => ({
@@ -363,12 +393,13 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
         qty,
         unitPrice,
       })),
-    });
+    } as Parameters<typeof placeOrder>[0]);
     if (created) {
       setRecentOrder(created);
       setCart({});
       setNotes('');
       setPriority('Standard');
+      setRequestType('EA');
       setTab('track');
     }
   };
@@ -762,6 +793,33 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
                 <div className="px-5 py-4 border-t border-slate-200 space-y-3 bg-slate-50/50">
                   <div>
                     <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                      Request Type
+                    </label>
+                    <div className="grid grid-cols-2 gap-1 p-1 bg-slate-200/70 rounded-md">
+                      {(
+                        [
+                          { id: 'EA', label: 'EA' },
+                          { id: 'RETUR', label: 'RETUR' },
+                        ] as { id: RequestType; label: string }[]
+                      ).map((rt) => (
+                        <button
+                          key={rt.id}
+                          type="button"
+                          onClick={() => setRequestType(rt.id)}
+                          className={`py-1.5 text-xs font-medium rounded transition-colors cursor-pointer ${
+                            requestType === rt.id
+                              ? 'bg-white text-slate-900 shadow-xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          {rt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 mb-1.5">
                       Priority
                     </label>
                     <div className="grid grid-cols-2 gap-1 p-1 bg-slate-200/70 rounded-md">
@@ -818,7 +876,9 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
                   >
                     {selectedStore?.status === 'Paused'
                       ? 'Store Account Paused'
-                      : 'Submit Stock Order'}
+                      : requestType === 'RETUR'
+                        ? 'Submit RETUR Order'
+                        : 'Submit EA Order'}
                   </button>
                 </div>
               </>
@@ -890,9 +950,18 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
           {recentOrder && (
             <div className="bg-white border border-emerald-200 rounded-lg px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="min-w-0">
-                <p className="text-sm font-semibold text-slate-900">
-                  Order {recentOrder.orderNumber} submitted
-                </p>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <p className="text-sm font-semibold text-slate-900">
+                    Order {recentOrder.orderNumber} submitted
+                  </p>
+                  <span
+                    className={`px-2 py-0.5 text-[10px] font-semibold rounded border ${getRequestTypeBadgeClass(
+                      recentOrder.requestType
+                    )}`}
+                  >
+                    {getRequestTypeLabel(recentOrder.requestType)}
+                  </span>
+                </div>
                 <p className="text-xs text-slate-600 mt-0.5">
                   Your order is now Pending warehouse checking. Upload your approval evidence photo below for the Manager Approval step, and optionally notify the warehouse team on WhatsApp.
                 </p>
@@ -1040,8 +1109,40 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
                 />
 
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5 pt-1">
-                  <div className="overflow-x-auto pb-0.5">
-                    <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+                  <div className="flex flex-wrap items-center gap-2 overflow-x-auto pb-0.5">
+                    <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg shrink-0">
+                      {(
+                        [
+                          { id: 'All', label: 'All Types', count: trackTypeCounts.All },
+                          { id: 'EA', label: 'EA', count: trackTypeCounts.EA },
+                          { id: 'RETUR', label: 'RETUR', count: trackTypeCounts.RETUR },
+                        ] as { id: TrackTypeFilter; label: string; count: number }[]
+                      ).map((typeTab) => {
+                        const active = trackTypeFilter === typeTab.id;
+                        return (
+                          <button
+                            key={typeTab.id}
+                            type="button"
+                            onClick={() => {
+                              setTrackTypeFilter(typeTab.id);
+                              setTrackPage(1);
+                            }}
+                            className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                              active
+                                ? 'bg-white text-slate-900 shadow-xs'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            {typeTab.label}
+                            <span className="font-mono tabular-nums text-slate-400 ml-1">
+                              {typeTab.count}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg shrink-0">
                       {TRACK_STATUS_TABS.map((statusTab) => {
                         const active = trackStatusFilter === statusTab;
                         return (
@@ -1105,245 +1206,252 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
                 </div>
               ) : (
                 visibleStoreOrders.map((order) => {
-              const portalStatus = getPortalStatusLabel(order.status);
-              const stepIdx = getPortalStepIndex(order.status);
-              return (
-                <article
-                  key={order.id}
-                  className="bg-white border border-slate-200 rounded-lg px-6 py-5"
-                >
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
-                    <div>
-                      <div className="flex items-center gap-2.5 flex-wrap">
-                        <h3 className="font-mono text-sm font-semibold text-slate-900">
-                          {order.orderNumber}
-                        </h3>
-                        <span className={`text-xs font-semibold ${getOrderStatusTextColor(order.status)}`}>
-                          {portalStatus}
-                        </span>
-                        {order.priority === 'Urgent' && (
-                          <span className="text-xs font-medium text-red-700">· Urgent</span>
-                        )}
-                      </div>
-                      <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
-                        {order.totalUnits} units ·{' '}
-                        {formatCurrency(order.totalValue, settings.currencySymbol)} · Updated{' '}
-                        {formatTimestamp(order.updatedAt)}
-                      </p>
-                    </div>
-                    {isAdmin && (
-                      <button
-                        type="button"
-                        onClick={() => onSelectOrder(order.id)}
-                        className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer self-start sm:self-auto"
-                      >
-                        View Full Details
-                      </button>
-                    )}
-                  </div>
-
-                  {order.status === 'Declined' ? (
-                    <div className="pt-4 space-y-1">
-                      <p className="text-xs font-medium text-red-700">
-                        Order declined by the warehouse.
-                      </p>
-                      <p className="text-xs text-slate-600">
-                        {order.declineReason || order.timeline[order.timeline.length - 1]?.note}
-                      </p>
-                    </div>
-                  ) : order.status === 'Cancelled' ? (
-                    <p className="pt-4 text-xs font-medium text-red-700">
-                      Order cancelled. {order.timeline[order.timeline.length - 1]?.note}
-                    </p>
-                  ) : (
-                    <div className="pt-4 grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-2">
-                      {PORTAL_ORDER_FLOW.map((step, idx) => {
-                        const completed = idx < stepIdx;
-                        const active = idx === stepIdx;
-                        const isManagerApprovalStep = step === 'Manager Approval';
-                        return (
-                          <div key={step} className="flex flex-col min-w-0">
-                            <div className="flex items-center gap-1.5 mb-1.5">
-                              <div
-                                className={`w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-medium shrink-0 ${
-                                  completed
-                                    ? 'bg-emerald-600 text-white'
-                                    : active
-                                      ? 'bg-blue-700 text-white'
-                                      : 'bg-slate-100 text-slate-400 border border-slate-200'
-                                }`}
-                              >
-                                {completed ? <Check className="w-3 h-3" /> : idx + 1}
-                              </div>
-                              {idx < PORTAL_ORDER_FLOW.length - 1 && (
-                                <div
-                                  className={`h-px flex-1 ${
-                                    completed ? 'bg-emerald-600' : 'bg-slate-200'
-                                  }`}
-                                />
-                              )}
-                            </div>
+                  const portalStatus = getPortalStatusLabel(order.status);
+                  const stepIdx = getPortalStepIndex(order.status);
+                  return (
+                    <article
+                      key={order.id}
+                      className="bg-white border border-slate-200 rounded-lg px-6 py-5"
+                    >
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
+                        <div>
+                          <div className="flex items-center gap-2.5 flex-wrap">
+                            <h3 className="font-mono text-sm font-semibold text-slate-900">
+                              {order.orderNumber}
+                            </h3>
                             <span
-                              className={`text-xs ${
-                                active
-                                  ? 'font-semibold text-slate-900'
-                                  : completed
-                                    ? 'font-medium text-emerald-700'
-                                    : 'text-slate-400'
-                              }`}
+                              className={`px-2 py-0.5 text-[10px] font-semibold rounded border ${getRequestTypeBadgeClass(
+                                order.requestType
+                              )}`}
                             >
-                              {step}
+                              {getRequestTypeLabel(order.requestType)}
                             </span>
-
-                            {isManagerApprovalStep && (
-                              <div className="mt-2 min-w-0">
-                                {order.approvalEvidenceImageUrl ? (
-                                  <div
-                                    className={`p-2 rounded-md border text-[11px] space-y-1.5 ${
-                                      order.evidenceStatus === 'Valid'
-                                        ? 'bg-emerald-50/70 border-emerald-200'
-                                        : order.evidenceStatus === 'Invalid'
-                                          ? 'bg-red-50/70 border-red-200'
-                                          : 'bg-slate-50 border-slate-200'
-                                    }`}
-                                  >
-                                    <div className="flex items-center gap-2 min-w-0">
-                                      <button
-                                        type="button"
-                                        onClick={() => setViewingEvidenceOrder(order)}
-                                        className="shrink-0 cursor-pointer rounded overflow-hidden border border-slate-200 bg-white hover:opacity-90"
-                                        title="View approval evidence photo"
-                                      >
-                                        <img
-                                          src={order.approvalEvidenceImageUrl}
-                                          alt={`Approval evidence for ${order.orderNumber}`}
-                                          className="w-8 h-8 object-cover block"
-                                        />
-                                      </button>
-                                      <div className="min-w-0 flex-1">
-                                        <p
-                                          className={`font-semibold leading-tight ${
-                                            order.evidenceStatus === 'Valid'
-                                              ? 'text-emerald-700'
-                                              : order.evidenceStatus === 'Invalid'
-                                                ? 'text-red-700'
-                                                : 'text-amber-700'
-                                          }`}
-                                        >
-                                          {order.evidenceStatus || 'Pending Review'}
-                                        </p>
-                                        <p className="text-[10px] text-slate-600 truncate">
-                                          {order.evidenceReviewNote ||
-                                            order.approvalEvidenceImageName ||
-                                            'Awaiting review'}
-                                        </p>
-                                      </div>
-                                    </div>
-                                    <div className="flex flex-wrap items-center gap-1.5">
-                                      <button
-                                        type="button"
-                                        onClick={() => setViewingEvidenceOrder(order)}
-                                        className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-slate-700 bg-white border border-slate-300 rounded hover:bg-slate-50 cursor-pointer whitespace-nowrap"
-                                      >
-                                        <Eye className="w-3 h-3" />
-                                        View
-                                      </button>
-                                      {order.evidenceStatus === 'Invalid' && (
-                                        <button
-                                          type="button"
-                                          disabled={processingOrderId === order.id}
-                                          onClick={() => {
-                                            setReuploadOrderId(order.id);
-                                            reuploadInputRef.current?.click();
-                                          }}
-                                          className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-white bg-blue-700 rounded hover:bg-blue-800 disabled:bg-slate-300 disabled:text-slate-500 cursor-pointer whitespace-nowrap"
-                                        >
-                                          <Upload className="w-3 h-3" />
-                                          {processingOrderId === order.id
-                                            ? 'Uploading...'
-                                            : 'Re-upload'}
-                                        </button>
-                                      )}
-                                    </div>
-                                  </div>
-                                ) : (
-                                  order.status !== 'Delivered' && (
-                                    <div
-                                      className={`p-2 rounded-md border border-dashed text-[11px] space-y-1.5 ${
-                                        active
-                                          ? 'border-amber-400 bg-amber-50/80'
-                                          : 'border-slate-300 bg-slate-50/80'
-                                      }`}
-                                    >
-                                      <p
-                                        className={`leading-snug flex items-start gap-1.5 ${
-                                          active
-                                            ? 'text-amber-950 font-medium'
-                                            : 'text-slate-600'
-                                        }`}
-                                      >
-                                        <ImagePlus
-                                          className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
-                                            active ? 'text-amber-700' : 'text-slate-400'
-                                          }`}
-                                        />
-                                        <span>
-                                          {active
-                                            ? 'Evidence photo required'
-                                            : 'Upload approval photo'}
-                                        </span>
-                                      </p>
-                                      <button
-                                        type="button"
-                                        disabled={processingOrderId === order.id}
-                                        onClick={() => {
-                                          setReuploadOrderId(order.id);
-                                          reuploadInputRef.current?.click();
-                                        }}
-                                        className={`inline-flex items-center justify-center gap-1 w-full px-2 py-1 text-[11px] font-medium rounded cursor-pointer whitespace-nowrap disabled:bg-slate-300 disabled:text-slate-500 ${
-                                          active
-                                            ? 'text-white bg-blue-700 hover:bg-blue-800'
-                                            : 'text-slate-700 bg-white border border-slate-300 hover:bg-slate-100'
-                                        }`}
-                                      >
-                                        <Upload className="w-3 h-3" />
-                                        {processingOrderId === order.id
-                                          ? 'Uploading...'
-                                          : 'Upload Photo'}
-                                      </button>
-                                    </div>
-                                  )
-                                )}
-                              </div>
+                            <span className={`text-xs font-semibold ${getOrderStatusTextColor(order.status)}`}>
+                              {portalStatus}
+                            </span>
+                            {order.priority === 'Urgent' && (
+                              <span className="text-xs font-medium text-red-700">· Urgent</span>
                             )}
                           </div>
-                        );
-                      })}
-                    </div>
-                  )}
+                          <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
+                            {order.totalUnits} units ·{' '}
+                            {formatCurrency(order.totalValue, settings.currencySymbol)} · Updated{' '}
+                            {formatTimestamp(order.updatedAt)}
+                          </p>
+                        </div>
+                        {isAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => onSelectOrder(order.id)}
+                            className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer self-start sm:self-auto"
+                          >
+                            View Full Details
+                          </button>
+                        )}
+                      </div>
 
-                  {order.qtyChangeReason && (
-                    <div className="mt-4 px-3.5 py-2.5 bg-amber-50 border border-amber-200 rounded-md text-xs text-amber-900 space-y-1">
-                      <p>
-                        <span className="font-semibold">Requested quantity adjusted by warehouse:</span>{' '}
-                        {order.qtyChangeReason}
-                      </p>
-                      <p className="font-mono text-[11px] text-amber-800">
-                        {order.items
-                          .filter((i) => i.originalQty !== undefined && i.originalQty !== i.qty)
-                          .map((i) => `${i.sku}: ${i.originalQty} → ${i.qty}`)
-                          .join(' · ')}
-                      </p>
-                    </div>
-                  )}
+                      {order.status === 'Declined' ? (
+                        <div className="pt-4 space-y-1">
+                          <p className="text-xs font-medium text-red-700">
+                            Order declined by the warehouse.
+                          </p>
+                          <p className="text-xs text-slate-600">
+                            {order.declineReason || order.timeline[order.timeline.length - 1]?.note}
+                          </p>
+                        </div>
+                      ) : order.status === 'Cancelled' ? (
+                        <p className="pt-4 text-xs font-medium text-red-700">
+                          Order cancelled. {order.timeline[order.timeline.length - 1]?.note}
+                        </p>
+                      ) : (
+                        <div className="pt-4 grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-2">
+                          {PORTAL_ORDER_FLOW.map((step, idx) => {
+                            const completed = idx < stepIdx;
+                            const active = idx === stepIdx;
+                            const isManagerApprovalStep = step === 'Manager Approval';
+                            return (
+                              <div key={step} className="flex flex-col min-w-0">
+                                <div className="flex items-center gap-1.5 mb-1.5">
+                                  <div
+                                    className={`w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-medium shrink-0 ${
+                                      completed
+                                        ? 'bg-emerald-600 text-white'
+                                        : active
+                                          ? 'bg-blue-700 text-white'
+                                          : 'bg-slate-100 text-slate-400 border border-slate-200'
+                                    }`}
+                                  >
+                                    {completed ? <Check className="w-3 h-3" /> : idx + 1}
+                                  </div>
+                                  {idx < PORTAL_ORDER_FLOW.length - 1 && (
+                                    <div
+                                      className={`h-px flex-1 ${
+                                        completed ? 'bg-emerald-600' : 'bg-slate-200'
+                                      }`}
+                                    />
+                                  )}
+                                </div>
+                                <span
+                                  className={`text-xs ${
+                                    active
+                                      ? 'font-semibold text-slate-900'
+                                      : completed
+                                        ? 'font-medium text-emerald-700'
+                                        : 'text-slate-400'
+                                  }`}
+                                >
+                                  {step}
+                                </span>
 
-                  {order.timeline.length > 0 && (
-                    <p className="mt-4 pt-3 border-t border-slate-100 text-xs text-slate-600">
-                      Latest update: {order.timeline[order.timeline.length - 1].note}
-                    </p>
-                  )}
-                </article>
-              );
+                                {isManagerApprovalStep && (
+                                  <div className="mt-2 min-w-0">
+                                    {order.approvalEvidenceImageUrl ? (
+                                      <div
+                                        className={`p-2 rounded-md border text-[11px] space-y-1.5 ${
+                                          order.evidenceStatus === 'Valid'
+                                            ? 'bg-emerald-50/70 border-emerald-200'
+                                            : order.evidenceStatus === 'Invalid'
+                                              ? 'bg-red-50/70 border-red-200'
+                                              : 'bg-slate-50 border-slate-200'
+                                        }`}
+                                      >
+                                        <div className="flex items-center gap-2 min-w-0">
+                                          <button
+                                            type="button"
+                                            onClick={() => setViewingEvidenceOrder(order)}
+                                            className="shrink-0 cursor-pointer rounded overflow-hidden border border-slate-200 bg-white hover:opacity-90"
+                                            title="View approval evidence photo"
+                                          >
+                                            <img
+                                              src={order.approvalEvidenceImageUrl}
+                                              alt={`Approval evidence for ${order.orderNumber}`}
+                                              className="w-8 h-8 object-cover block"
+                                            />
+                                          </button>
+                                          <div className="min-w-0 flex-1">
+                                            <p
+                                              className={`font-semibold leading-tight ${
+                                                order.evidenceStatus === 'Valid'
+                                                  ? 'text-emerald-700'
+                                                  : order.evidenceStatus === 'Invalid'
+                                                    ? 'text-red-700'
+                                                    : 'text-amber-700'
+                                              }`}
+                                            >
+                                              {order.evidenceStatus || 'Pending Review'}
+                                            </p>
+                                            <p className="text-[10px] text-slate-600 truncate">
+                                              {order.evidenceReviewNote ||
+                                                order.approvalEvidenceImageName ||
+                                                'Awaiting review'}
+                                            </p>
+                                          </div>
+                                        </div>
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                          <button
+                                            type="button"
+                                            onClick={() => setViewingEvidenceOrder(order)}
+                                            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-slate-700 bg-white border border-slate-300 rounded hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+                                          >
+                                            <Eye className="w-3 h-3" />
+                                            View
+                                          </button>
+                                          {order.evidenceStatus === 'Invalid' && (
+                                            <button
+                                              type="button"
+                                              disabled={processingOrderId === order.id}
+                                              onClick={() => {
+                                                setReuploadOrderId(order.id);
+                                                reuploadInputRef.current?.click();
+                                              }}
+                                              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-white bg-blue-700 rounded hover:bg-blue-800 disabled:bg-slate-300 disabled:text-slate-500 cursor-pointer whitespace-nowrap"
+                                            >
+                                              <Upload className="w-3 h-3" />
+                                              {processingOrderId === order.id
+                                                ? 'Uploading...'
+                                                : 'Re-upload'}
+                                            </button>
+                                          )}
+                                        </div>
+                                      </div>
+                                    ) : (
+                                      order.status !== 'Delivered' && (
+                                        <div
+                                          className={`p-2 rounded-md border border-dashed text-[11px] space-y-1.5 ${
+                                            active
+                                              ? 'border-amber-400 bg-amber-50/80'
+                                              : 'border-slate-300 bg-slate-50/80'
+                                          }`}
+                                        >
+                                          <p
+                                            className={`leading-snug flex items-start gap-1.5 ${
+                                              active
+                                                ? 'text-amber-950 font-medium'
+                                                : 'text-slate-600'
+                                            }`}
+                                          >
+                                            <ImagePlus
+                                              className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
+                                                active ? 'text-amber-700' : 'text-slate-400'
+                                              }`}
+                                            />
+                                            <span>
+                                              {active
+                                                ? 'Evidence photo required'
+                                                : 'Upload approval photo'}
+                                            </span>
+                                          </p>
+                                          <button
+                                            type="button"
+                                            disabled={processingOrderId === order.id}
+                                            onClick={() => {
+                                              setReuploadOrderId(order.id);
+                                              reuploadInputRef.current?.click();
+                                            }}
+                                            className={`inline-flex items-center justify-center gap-1 w-full px-2 py-1 text-[11px] font-medium rounded cursor-pointer whitespace-nowrap disabled:bg-slate-300 disabled:text-slate-500 ${
+                                              active
+                                                ? 'text-white bg-blue-700 hover:bg-blue-800'
+                                                : 'text-slate-700 bg-white border border-slate-300 hover:bg-slate-100'
+                                            }`}
+                                          >
+                                            <Upload className="w-3 h-3" />
+                                            {processingOrderId === order.id
+                                              ? 'Uploading...'
+                                              : 'Upload Photo'}
+                                          </button>
+                                        </div>
+                                      )
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {order.qtyChangeReason && (
+                        <div className="mt-4 px-3.5 py-2.5 bg-amber-50 border border-amber-200 rounded-md text-xs text-amber-900 space-y-1">
+                          <p>
+                            <span className="font-semibold">Requested quantity adjusted by warehouse:</span>{' '}
+                            {order.qtyChangeReason}
+                          </p>
+                          <p className="font-mono text-[11px] text-amber-800">
+                            {order.items
+                              .filter((i) => i.originalQty !== undefined && i.originalQty !== i.qty)
+                              .map((i) => `${i.sku}: ${i.originalQty} → ${i.qty}`)
+                              .join(' · ')}
+                          </p>
+                        </div>
+                      )}
+
+                      {order.timeline.length > 0 && (
+                        <p className="mt-4 pt-3 border-t border-slate-100 text-xs text-slate-600">
+                          Latest update: {order.timeline[order.timeline.length - 1].note}
+                        </p>
+                      )}
+                    </article>
+                  );
                 })
               )}
               {filteredStoreOrders.length > 0 && (
