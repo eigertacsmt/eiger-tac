@@ -224,4 +224,12 @@ interface WarehouseContextValue {
   restoreErasedOrder: (erasedId: string) => boolean;
   permanentlyDeleteErasedRecord: (
     erasedId: string,
-    proof: { imageDataUrl: string; imageName: string; managerNote: string
+    proof: { imageDataUrl: string; imageName: string; managerNote: string }
+  ) => boolean;
+
+  // Inventory
+  upsertInventoryItem: (item: Omit<InventoryItem, 'id' | 'updatedAt'> & { id?: string }) => void;
+  adjustStockQty: (itemId: string, newQty: number) => void;
+  deleteInventoryItem: (itemId: string) => void;
+  clearAllInventory: () => void;
+  applyInventoryImport: (rows: InventoryImportRow[], mode: 'merge' | 'replace') => void;
