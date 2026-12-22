@@ -48,7 +48,7 @@ export function RegisterStoreModal({
   const [scrollShiftY, setScrollShiftY] = useState(0);
 
   const panelRef = useRef<HTMLDivElement | null>(null);
-  const [pos, setPos] = useState({ x: 24, y: 84 });
+  const [pos, setPos] = useState({ x: 16, y: 84 });
   const dragRef = useRef<{
     pointerId: number;
     startX: number;
@@ -59,6 +59,21 @@ export function RegisterStoreModal({
   const rafRef = useRef<number | null>(null);
   const lastScrollYRef = useRef(0);
   const scrollIdleTimerRef = useRef<number | null>(null);
+
+  const clampToViewport = (x: number, y: number, panelW?: number, panelH?: number) => {
+    const rect = panelRef.current?.getBoundingClientRect();
+    const width = panelW ?? rect?.width ?? Math.min(512, window.innerWidth - 32);
+    const height = panelH ?? rect?.height ?? 420;
+    const margin = 16;
+
+    const maxX = Math.max(margin, window.innerWidth - width - margin);
+    const maxY = Math.max(margin, window.innerHeight - height - margin);
+
+    return {
+      x: Math.max(margin, Math.min(maxX, x)),
+      y: Math.max(margin, Math.min(maxY, y)),
+    };
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -73,26 +88,21 @@ export function RegisterStoreModal({
     setMinimized(false);
     setScrollShiftY(0);
 
-    const width = Math.min(512, window.innerWidth - 32);
-    const defaultX = Math.max(16, window.innerWidth - width - 24);
-    setPos({ x: defaultX, y: 84 });
+    const frame = window.requestAnimationFrame(() => {
+      const rect = panelRef.current?.getBoundingClientRect();
+      const width = rect?.width ?? Math.min(512, window.innerWidth - 32);
+      const height = rect?.height ?? 460;
+      const centeredX = (window.innerWidth - width) / 2;
+      const centeredY = (window.innerHeight - height) / 2;
+      setPos(clampToViewport(centeredX, centeredY, width, height));
+    });
+
     lastScrollYRef.current = window.scrollY;
+    return () => window.cancelAnimationFrame(frame);
   }, [open, stores]);
 
   useEffect(() => {
     if (!open) return;
-
-    const clampToViewport = (x: number, y: number) => {
-      const rect = panelRef.current?.getBoundingClientRect();
-      const panelW = rect?.width ?? 360;
-      const panelH = rect?.height ?? 280;
-      const maxX = Math.max(12, window.innerWidth - Math.min(panelW, 240));
-      const maxY = Math.max(12, window.innerHeight - Math.min(panelH, 96));
-      return {
-        x: Math.max(12, Math.min(maxX, x)),
-        y: Math.max(12, Math.min(maxY, y)),
-      };
-    };
 
     const handleScroll = (e: Event) => {
       const target = e.target;
@@ -112,7 +122,7 @@ export function RegisterStoreModal({
 
         if (Math.abs(deltaY) < 1) return;
 
-        const followOffset = Math.max(-18, Math.min(18, -deltaY * 0.35));
+        const followOffset = Math.max(-16, Math.min(16, -deltaY * 0.3));
         setScrollShiftY(followOffset);
 
         if (autoMinimizeOnScroll && Math.abs(deltaY) > 6) {
@@ -163,12 +173,7 @@ export function RegisterStoreModal({
     if (!drag || drag.pointerId !== e.pointerId) return;
     const dx = e.clientX - drag.startX;
     const dy = e.clientY - drag.startY;
-    const maxX = Math.max(12, window.innerWidth - 220);
-    const maxY = Math.max(12, window.innerHeight - 90);
-    setPos({
-      x: Math.max(12, Math.min(maxX, drag.originX + dx)),
-      y: Math.max(12, Math.min(maxY, drag.originY + dy)),
-    });
+    setPos(clampToViewport(drag.originX + dx, drag.originY + dy));
   };
 
   const handlePointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
