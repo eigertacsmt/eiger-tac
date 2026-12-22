@@ -112,7 +112,6 @@ export function RegisterStoreModal({
 
         if (Math.abs(deltaY) < 1) return;
 
-        // Efek "mengikuti" halus saat halaman di-scroll
         const followOffset = Math.max(-18, Math.min(18, -deltaY * 0.35));
         setScrollShiftY(followOffset);
 
@@ -466,4 +465,12 @@ export function RegisterStoreModal({
           </button>
           <button
             type="submit"
-            className="px-4 py-2 text-xs font-medium text-white bg-blue-700 rounded-md hover:bg-blue-
+            className="px-4 py-2 text-xs font-medium text-white bg-blue-700 rounded-md hover:bg-blue-800 cursor-pointer"
+          >
+            Register Store
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
