@@ -34,6 +34,7 @@ import { compressImageToDataUrl, MAX_IMAGE_FILE_BYTES } from '../utils/image';
 import { StoreSearchSelect } from './StoreSearchSelect';
 import { RegisterStoreModal } from './RegisterStoreModal';
 import { PortalGuideModal } from './PortalGuideModal';
+import { SiteCodeBubble } from './SiteCodeBubble';
 import { Pagination } from './Pagination';
 import {
   DateRangeFilter,
@@ -152,6 +153,7 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
   const [recentOrder, setRecentOrder] = useState<StockOrder | null>(null);
   const [registerStoreOpen, setRegisterStoreOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
+  const [siteBubbleDismissed, setSiteBubbleDismissed] = useState(false);
 
   const selectedStore = useMemo(
     () => stores.find((s) => s.id === activeStoreId) || null,
@@ -370,7 +372,10 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
   );
 
   const setItemQty = (sku: string, qty: number, maxStock: number) => {
-    if (isSiteCodeMissing) return;
+    if (isSiteCodeMissing) {
+      setSiteBubbleDismissed(false);
+      return;
+    }
     const safe = Math.max(0, Math.min(maxStock, Math.floor(qty)));
     setCart((prev) => {
       if (safe <= 0) {
@@ -411,7 +416,10 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
   };
 
   const handleSubmitOrder = () => {
-    if (isSiteCodeMissing) return;
+    if (isSiteCodeMissing) {
+      setSiteBubbleDismissed(false);
+      return;
+    }
     if (!selectedStore || cartLines.length === 0) return;
     const created = placeOrder({
       storeId: selectedStore.id,
@@ -458,11 +466,24 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
           onClose={() => setRegisterStoreOpen(false)}
           onRegistered={(created) => {
             setActiveStoreId(created.id);
+            setSiteBubbleDismissed(false);
             setTrackPage(1);
             setCart({});
             setRecentOrder(null);
           }}
         />
+        {tab === 'order' && (
+          <SiteCodeBubble
+            placement="floating"
+            open={!siteBubbleDismissed}
+            message=""
+            onAction={() => {
+              setSiteBubbleDismissed(true);
+              setRegisterStoreOpen(true);
+            }}
+            onClose={() => setSiteBubbleDismissed(true)}
+          />
+        )}
       </div>
     );
   }
@@ -486,11 +507,24 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
                 selectedStore={selectedStore}
                 onSelect={(storeId) => {
                   setActiveStoreId(storeId);
+                  setSiteBubbleDismissed(false);
                   setTrackPage(1);
                   setCart({});
                   setRecentOrder(null);
                 }}
               />
+              {tab === 'order' && (
+                <SiteCodeBubble
+                  placement="anchored"
+                  open={isSiteCodeMissing && !siteBubbleDismissed}
+                  message=""
+                  onAction={() => {
+                    setSiteBubbleDismissed(true);
+                    setRegisterStoreOpen(true);
+                  }}
+                  onClose={() => setSiteBubbleDismissed(true)}
+                />
+              )}
             </div>
             <button
               type="button"
@@ -1611,6 +1645,7 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
         onClose={() => setRegisterStoreOpen(false)}
         onRegistered={(created) => {
           setActiveStoreId(created.id);
+          setSiteBubbleDismissed(false);
           setTrackPage(1);
           setCart({});
           setRecentOrder(null);
