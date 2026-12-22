@@ -1,53 +1,58 @@
-import React from 'react';
+import { AlertCircle, ArrowRight, X } from 'lucide-react';
 
 interface SiteCodeBubbleProps {
   open: boolean;
   message?: string;
-  onClose: () => void;
-  onAction?: () => void;
   actionLabel?: string;
+  onAction: () => void;
+  onClose: () => void;
 }
 
 export function SiteCodeBubble({
   open,
   message = 'Silahkan isi kode site terlebih dahulu',
-  onClose,
-  onAction,
   actionLabel = 'Isi Kode Site',
+  onAction,
+  onClose,
 }: SiteCodeBubbleProps) {
   if (!open) return null;
 
   return (
     <div
-      role="dialog"
-      aria-live="assertive"
-      className="fixed bottom-5 right-5 z-50 max-w-sm rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950 shadow-2xl"
+      role="status"
+      aria-live="polite"
+      className="fixed bottom-5 right-5 z-40 max-w-sm w-[calc(100vw-2.5rem)] bg-amber-50 border border-amber-300 rounded-xl shadow-lg p-4 text-amber-950"
     >
       <div className="flex items-start gap-3">
-        <span className="mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-amber-500 text-xs font-bold text-white">
-          !
-        </span>
-        <div className="flex-1">
-          <p className="font-semibold leading-snug">{message}</p>
-          <div className="mt-2.5 flex items-center gap-2">
-            {onAction && (
-              <button
-                type="button"
-                onClick={onAction}
-                className="rounded-lg bg-amber-600 px-3 py-1 text-xs font-semibold text-white hover:bg-amber-700"
-              >
-                {actionLabel}
-              </button>
-            )}
+        <AlertCircle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+        <div className="min-w-0 flex-1 space-y-2.5">
+          <p className="text-xs font-semibold leading-snug">{message}</p>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onAction}
+              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-white bg-amber-700 rounded-md hover:bg-amber-800 transition-colors cursor-pointer"
+            >
+              {actionLabel}
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg border border-amber-300 bg-white px-3 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+              className="px-2.5 py-1.5 text-xs font-medium text-amber-900 bg-white border border-amber-300 rounded-md hover:bg-amber-100/70 transition-colors cursor-pointer"
             >
               Tutup
             </button>
           </div>
         </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Tutup notifikasi kode site"
+          className="p-1 text-amber-700/70 hover:text-amber-950 cursor-pointer"
+        >
+          <X className="w-4 h-4" />
+        </button>
       </div>
     </div>
   );
