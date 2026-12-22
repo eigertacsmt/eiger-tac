@@ -41,6 +41,7 @@ import {
   subscribeInventory,
   subscribeOrders,
   subscribeStores,
+  subscribeSettings,
   saveInventoryItemToCloud,
   deleteInventoryItemFromCloud,
   syncInventoryBatchToCloud,
@@ -49,6 +50,7 @@ import {
   saveStoreToCloud,
   deleteStoreFromCloud,
   syncStoresBatchToCloud,
+  saveSettingsToCloud,
 } from '../utils/firestoreSync';
 
 const STORAGE_KEY = 'stockledger_state_v1';
@@ -292,7 +294,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  // Real-time Firestore listeners for inventory, orders & stores across devices
+  // Real-time RTDB listeners for inventory, orders, stores & settings across devices
   useEffect(() => {
     const unsubInv = subscribeInventory(
       (remoteInventory) => {
@@ -312,7 +314,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
             ? String((err as { code?: unknown }).code)
             : '';
         if (code === 'permission-denied') {
-          notify('Firestore read blocked', 'Periksa aturan baca koleksi inventory.', 'warning');
+          notify('RTDB read blocked', 'Periksa aturan baca inventory.', 'warning');
         }
       }
     );
@@ -359,7 +361,37 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
             ? String((err as { code?: unknown }).code)
             : '';
         if (code === 'permission-denied') {
-          notify('Firestore read blocked', 'Periksa aturan baca koleksi stores.', 'warning');
+          notify('RTDB read blocked', 'Periksa aturan baca stores.', 'warning');
+        }
+      }
+    );
+
+    const unsubSettings = subscribeSettings(
+      (remoteSettings) => {
+        if (!remoteSettings) return;
+        isRemoteUpdateRef.current = true;
+        setState((prev) => {
+          const nextSettings: WarehouseSettings = {
+            ...prev.settings,
+            ...remoteSettings,
+          };
+          if (nextSettings.currencySymbol === '$') {
+            nextSettings.currencySymbol = 'Rp';
+          }
+          return {
+            ...prev,
+            settings: nextSettings,
+            lastSyncedAt: new Date().toISOString(),
+          };
+        });
+      },
+      (err) => {
+        const code =
+          typeof err === 'object' && err !== null && 'code' in err
+            ? String((err as { code?: unknown }).code)
+            : '';
+        if (code === 'permission-denied') {
+          notify('RTDB read blocked', 'Periksa aturan baca settings/warehouse.', 'warning');
         }
       }
     );
@@ -368,6 +400,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
       unsubInv();
       unsubOrders();
       unsubStores();
+      unsubSettings();
     };
   }, [notify]);
 
@@ -609,10 +642,10 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
         };
       });
 
-      saveOrderToCloud(newOrder).catch((err) => console.error('[Firestore] placeOrder:', err));
+      saveOrderToCloud(newOrder).catch((err) => console.error('[RTDB] placeOrder:', err));
       if (changedInventory.length > 0) {
         syncInventoryBatchToCloud(changedInventory).catch((err) =>
-          console.error('[Firestore] deductStockOnOrderPlace:', err)
+          console.error('[RTDB] deductStockOnOrderPlace:', err)
         );
       }
 
@@ -688,7 +721,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
 
       if (updatedOrderRef) {
         saveOrderToCloud(updatedOrderRef).catch((err) =>
-          console.error('[Firestore] updateOrderNumber:', err)
+          console.error('[RTDB] updateOrderNumber:', err)
         );
       }
 
@@ -818,12 +851,12 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
 
       if (updatedOrderRef) {
         saveOrderToCloud(updatedOrderRef).catch((err) =>
-          console.error('[Firestore] updateOrderStatus:', err)
+          console.error('[RTDB] updateOrderStatus:', err)
         );
       }
       if (restoredInventory.length > 0) {
         syncInventoryBatchToCloud(restoredInventory).catch((err) =>
-          console.error('[Firestore] restoreStockOnCancel:', err)
+          console.error('[RTDB] restoreStockOnCancel:', err)
         );
       }
 
@@ -865,7 +898,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
 
       if (updatedOrderRef) {
         saveOrderToCloud(updatedOrderRef).catch((err) =>
-          console.error('[Firestore] reviewOrderEvidence:', err)
+          console.error('[RTDB] reviewOrderEvidence:', err)
         );
       }
       notify(`Evidence marked ${decision}`, undefined, decision === 'Valid' ? 'success' : 'warning');
@@ -898,7 +931,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
 
       if (updatedOrderRef) {
         saveOrderToCloud(updatedOrderRef).catch((err) =>
-          console.error('[Firestore] replaceOrderEvidence:', err)
+          console.error('[RTDB] replaceOrderEvidence:', err)
         );
       }
       notify('Evidence photo updated', imageName, 'success');
@@ -1034,12 +1067,12 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
 
       if (updatedOrderRef) {
         saveOrderToCloud(updatedOrderRef).catch((err) =>
-          console.error('[Firestore] updateOrderItemQuantities:', err)
+          console.error('[RTDB] updateOrderItemQuantities:', err)
         );
       }
       if (changedInventory.length > 0) {
         syncInventoryBatchToCloud(changedInventory).catch((err) =>
-          console.error('[Firestore] adjustStockQtyBatch:', err)
+          console.error('[RTDB] adjustStockQtyBatch:', err)
         );
       }
 
@@ -1126,10 +1159,10 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
         };
       });
 
-      deleteOrderFromCloud(orderId).catch((err) => console.error('[Firestore] eraseOrder:', err));
+      deleteOrderFromCloud(orderId).catch((err) => console.error('[RTDB] eraseOrder:', err));
       if (restoredInventory.length > 0) {
         syncInventoryBatchToCloud(restoredInventory).catch((err) =>
-          console.error('[Firestore] eraseOrder restore:', err)
+          console.error('[RTDB] eraseOrder restore:', err)
         );
       }
 
@@ -1221,11 +1254,11 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
       });
 
       Promise.all(ordersToErase.map((o) => deleteOrderFromCloud(o.id))).catch((err) =>
-        console.error('[Firestore] eraseAllOrders:', err)
+        console.error('[RTDB] eraseAllOrders:', err)
       );
       if (restoredInventory.length > 0) {
         syncInventoryBatchToCloud(restoredInventory).catch((err) =>
-          console.error('[Firestore] eraseAllOrders restore:', err)
+          console.error('[RTDB] eraseAllOrders restore:', err)
         );
       }
 
@@ -1250,7 +1283,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
       }));
 
       saveOrderToCloud(restoredOrder).catch((err) =>
-        console.error('[Firestore] restoreErasedOrder:', err)
+        console.error('[RTDB] restoreErasedOrder:', err)
       );
       notify(`Restored ${restoredOrder.orderNumber}`, undefined, 'success');
       return true;
@@ -1307,7 +1340,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
       });
 
       saveInventoryItemToCloud(nextItem).catch((err) =>
-        console.error('[Firestore] upsertInventoryItem:', err)
+        console.error('[RTDB] upsertInventoryItem:', err)
       );
       notify(item.id ? 'SKU updated' : 'SKU added', nextItem.sku, 'success');
     },
@@ -1332,7 +1365,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
 
     if (updatedItemRef) {
       saveInventoryItemToCloud(updatedItemRef).catch((err) =>
-        console.error('[Firestore] adjustStockQty:', err)
+        console.error('[RTDB] adjustStockQty:', err)
       );
     }
   }, []);
@@ -1346,7 +1379,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
         lastSyncedAt: now,
       }));
       deleteInventoryItemFromCloud(itemId).catch((err) =>
-        console.error('[Firestore] deleteInventoryItem:', err)
+        console.error('[RTDB] deleteInventoryItem:', err)
       );
       notify('SKU removed', undefined, 'info');
     },
@@ -1407,11 +1440,11 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
 
       syncInventoryBatchToCloud(finalInventory)
         .then(() => {
-          notify('Inventory synced to Firestore', `${finalInventory.length} SKUs updated.`, 'success');
+          notify('Inventory synced to RTDB', `${finalInventory.length} SKUs updated.`, 'success');
         })
         .catch((err) => {
-          console.error('[Firestore] applyInventoryImport:', err);
-          notify('Firestore sync failed', 'Cek login admin & rules.', 'error');
+          console.error('[RTDB] applyInventoryImport:', err);
+          notify('RTDB sync failed', 'Cek login admin & rules.', 'error');
         });
     },
     [createAutoCsvEntry, notify]
@@ -1434,7 +1467,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
           lastSyncedAt: now,
         };
       });
-      saveStoreToCloud(nextStore).catch((err) => console.error('[Firestore] upsertStore:', err));
+      saveStoreToCloud(nextStore).catch((err) => console.error('[RTDB] upsertStore:', err));
       notify(store.id ? 'Store updated' : 'Store added', nextStore.name, 'success');
       return nextStore;
     },
@@ -1447,7 +1480,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
       stores: prev.stores.filter((s) => s.id !== storeId),
       lastSyncedAt: new Date().toISOString(),
     }));
-    deleteStoreFromCloud(storeId).catch((err) => console.error('[Firestore] deleteStore:', err));
+    deleteStoreFromCloud(storeId).catch((err) => console.error('[RTDB] deleteStore:', err));
   }, []);
 
   const clearAllStores = useCallback(() => {
@@ -1455,7 +1488,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
       const ids = prev.stores.map((s) => s.id);
       if (ids.length > 0) {
         Promise.all(ids.map((id) => deleteStoreFromCloud(id))).catch((err) =>
-          console.error('[Firestore] clearAllStores:', err)
+          console.error('[RTDB] clearAllStores:', err)
         );
       }
       return { ...prev, stores: [], lastSyncedAt: new Date().toISOString() };
@@ -1498,10 +1531,10 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
       });
       syncStoresBatchToCloud(finalStores)
         .then(() => {
-          notify('Stores synced to Firestore', `${finalStores.length} stores updated.`, 'success');
+          notify('Stores synced to RTDB', `${finalStores.length} stores updated.`, 'success');
         })
         .catch((err) => {
-          console.error('[Firestore] applyStoreImport:', err);
+          console.error('[RTDB] applyStoreImport:', err);
           notify('Stores sync failed', 'Cek login admin & rules.', 'error');
         });
     },
@@ -1566,13 +1599,30 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
     setState((prev) => ({ ...prev, notifications: [] }));
   }, []);
 
-  const updateSettings = useCallback((patch: Partial<WarehouseSettings>) => {
-    setState((prev) => ({
-      ...prev,
-      settings: { ...prev.settings, ...patch },
-      lastSyncedAt: new Date().toISOString(),
-    }));
-  }, []);
+  const updateSettings = useCallback(
+    (patch: Partial<WarehouseSettings>) => {
+      const now = new Date().toISOString();
+      setState((prev) => {
+        const nextSettings: WarehouseSettings = {
+          ...prev.settings,
+          ...patch,
+        };
+        if (nextSettings.currencySymbol === '$') {
+          nextSettings.currencySymbol = 'Rp';
+        }
+        saveSettingsToCloud(nextSettings).catch((err) => {
+          console.error('[RTDB] updateSettings:', err);
+          notify('Settings sync failed', 'Cek koneksi atau rules Realtime Database.', 'warning');
+        });
+        return {
+          ...prev,
+          settings: nextSettings,
+          lastSyncedAt: now,
+        };
+      });
+    },
+    [notify]
+  );
 
   const resetDemoData = useCallback(() => {
     const fresh = buildInitialState();
