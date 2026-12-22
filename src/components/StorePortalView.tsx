@@ -472,6 +472,7 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
           onClose={() => setRegisterStoreOpen(false)}
           onRegistered={(created) => {
             setActiveStoreId(created.id);
+            setSiteBubbleDismissed(false);
             setTrackPage(1);
             setCart({});
             setRecentOrder(null);
@@ -508,6 +509,7 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
               selectedStore={selectedStore}
               onSelect={(storeId) => {
                 setActiveStoreId(storeId);
+                setSiteBubbleDismissed(false);
                 setTrackPage(1);
                 setCart({});
                 setRecentOrder(null);
@@ -1632,6 +1634,7 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
         onClose={() => setRegisterStoreOpen(false)}
         onRegistered={(created) => {
           setActiveStoreId(created.id);
+          setSiteBubbleDismissed(false);
           setTrackPage(1);
           setCart({});
           setRecentOrder(null);
