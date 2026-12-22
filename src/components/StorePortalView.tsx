@@ -155,15 +155,17 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
   const [guideOpen, setGuideOpen] = useState(false);
   const [siteBubbleDismissed, setSiteBubbleDismissed] = useState(false);
 
-  const activeStores = useMemo(
-    () => stores.filter((s) => s.status === 'Active'),
-    [stores]
+  const selectedStore = useMemo(
+    () => stores.find((s) => s.id === activeStoreId) || null,
+    [stores, activeStoreId]
   );
 
-  const selectedStore =
-    stores.find((s) => s.id === activeStoreId) || activeStores[0] || stores[0] || null;
-
-  const isSiteCodeMissing = !selectedStore || !selectedStore.code?.trim();
+  const normalizedCode = selectedStore?.code?.trim().toLowerCase() || '';
+  const isSiteCodeMissing =
+    !selectedStore ||
+    !normalizedCode ||
+    normalizedCode === '02' ||
+    normalizedCode === '-';
 
   useEffect(() => {
     if (isSiteCodeMissing) {
@@ -812,7 +814,7 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
                 <p className="text-sm font-medium text-slate-700">Your cart is empty</p>
                 <p className="text-xs text-slate-500 mt-1">
                   Add available items from the warehouse catalog to request stock for{' '}
-                  {selectedStore?.name}.
+                  {selectedStore?.name || 'your store'}.
                 </p>
               </div>
             ) : (
@@ -926,14 +928,16 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
                   <button
                     type="button"
                     onClick={handleSubmitOrder}
-                    disabled={selectedStore?.status === 'Paused'}
+                    disabled={isSiteCodeMissing || selectedStore?.status === 'Paused'}
                     className="w-full py-2.5 px-4 text-sm font-medium text-white bg-blue-700 rounded-md hover:bg-blue-800 disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed transition-colors cursor-pointer"
                   >
-                    {selectedStore?.status === 'Paused'
-                      ? 'Store Account Paused'
-                      : requestType === 'RETUR'
-                        ? 'Submit RETUR Order'
-                        : 'Submit EA Order'}
+                    {isSiteCodeMissing
+                      ? 'Isi Kode Site Terlebih Dahulu'
+                      : selectedStore?.status === 'Paused'
+                        ? 'Store Account Paused'
+                        : requestType === 'RETUR'
+                          ? 'Submit RETUR Order'
+                          : 'Submit EA Order'}
                   </button>
                 </div>
               </>
@@ -1065,7 +1069,7 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
           {storeOrders.length === 0 ? (
             <div className="bg-white border border-slate-200 rounded-lg px-6 py-14 text-center">
               <p className="text-sm font-medium text-slate-900">
-                No orders yet for {selectedStore?.name}
+                No orders yet for {selectedStore?.name || 'this store'}
               </p>
               <p className="text-xs text-slate-500 mt-1">
                 Submit a stock request to track real-time warehouse fulfillment status here.
@@ -1250,7 +1254,7 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
               {filteredStoreOrders.length === 0 ? (
                 <div className="bg-white border border-slate-200 rounded-lg px-6 py-12 text-center">
                   <p className="text-sm font-medium text-slate-900">
-                    No matching orders for {selectedStore?.name}
+                    No matching orders for {selectedStore?.name || 'this store'}
                   </p>
                   <p className="text-xs text-slate-500 mt-1">
                     Try clearing your search or status filters to see all orders.
