@@ -169,7 +169,7 @@ function loadPersistedState(): PersistedState {
       exportLogs: Array.isArray(parsed.exportLogs) ? parsed.exportLogs : [],
       notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
       settings: mergedSettings,
-      activeStoreId: typeof parsed.activeStoreId === 'string' ? parsed.activeStoreId : '',
+      activeStoreId: '',
       lastSyncedAt: parsed.lastSyncedAt || new Date().toISOString(),
     };
   } catch {
@@ -349,9 +349,6 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
         setState((prev) => ({
           ...prev,
           stores: remoteStores,
-          activeStoreId: remoteStores.some((s) => s.id === prev.activeStoreId)
-            ? prev.activeStoreId
-            : '',
           lastSyncedAt: new Date().toISOString(),
         }));
       },
@@ -415,11 +412,16 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
       const trimmedLogs = state.exportLogs.slice(0, 20).map((entry, idx) =>
         idx < maxCachedCsv ? entry : { ...entry, csvContent: undefined }
       );
-      const serialized = JSON.stringify({ ...state, exportLogs: trimmedLogs });
+      const persistPayload: PersistedState = {
+        ...state,
+        activeStoreId: '',
+        exportLogs: trimmedLogs,
+      };
+      const serialized = JSON.stringify(persistPayload);
       localStorage.setItem(STORAGE_KEY, serialized);
       channelRef.current?.postMessage({
         type: 'SYNC',
-        payload: { ...state, exportLogs: trimmedLogs },
+        payload: persistPayload,
       });
     } catch {
       // Ignore storage quota warnings gracefully
@@ -434,8 +436,12 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
       channelRef.current = bc;
       bc.onmessage = (event) => {
         if (event.data?.type === 'SYNC' && event.data.payload) {
+          const incoming = event.data.payload as PersistedState;
           isRemoteUpdateRef.current = true;
-          setState(event.data.payload as PersistedState);
+          setState((prev) => ({
+            ...incoming,
+            activeStoreId: prev.activeStoreId,
+          }));
         }
       };
     }
@@ -445,7 +451,10 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
         try {
           const parsed = JSON.parse(e.newValue) as PersistedState;
           isRemoteUpdateRef.current = true;
-          setState(parsed);
+          setState((prev) => ({
+            ...parsed,
+            activeStoreId: prev.activeStoreId,
+          }));
         } catch {
           // Ignore malformed storage event
         }
