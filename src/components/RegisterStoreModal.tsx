@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
-import { Minus, Maximize2, Store, X } from 'lucide-react';
+import { Store, X } from 'lucide-react';
 import { useWarehouse } from '../context/WarehouseContext';
 import { StoreBranch } from '../types';
 
@@ -36,7 +36,6 @@ export function RegisterStoreModal({
   const [email, setEmail] = useState('');
   const [address, setAddress] = useState('');
   const [error, setError] = useState('');
-  const [minimized, setMinimized] = useState(false);
   const [scrollShiftY, setScrollShiftY] = useState(0);
 
   const panelRef = useRef<HTMLDivElement | null>(null);
@@ -54,7 +53,6 @@ export function RegisterStoreModal({
     setEmail('');
     setAddress('');
     setError('');
-    setMinimized(false);
     setScrollShiftY(0);
     lastScrollYRef.current = window.scrollY;
   }, [open, stores]);
@@ -140,43 +138,6 @@ export function RegisterStoreModal({
     onClose();
   };
 
-  if (minimized) {
-    return (
-      <div
-        ref={panelRef}
-        style={{ transform: `translate3d(0, ${scrollShiftY}px, 0)` }}
-        className="fixed bottom-5 right-5 z-50 flex items-center gap-2 rounded-full border border-slate-300 bg-white px-4 py-2.5 shadow-2xl transition-transform duration-150 ease-out"
-      >
-        <Store className="w-4 h-4 text-blue-700 shrink-0" />
-        <span className="text-xs font-semibold text-slate-900 whitespace-nowrap">
-          Register New Store
-        </span>
-        {name.trim() && (
-          <span className="text-[11px] text-slate-500 max-w-32 truncate">
-            · {name.trim()}
-          </span>
-        )}
-        <button
-          type="button"
-          onClick={() => setMinimized(false)}
-          aria-label="Restore Register New Store"
-          className="p-1 text-slate-500 hover:text-slate-900 cursor-pointer"
-          title="Buka kembali"
-        >
-          <Maximize2 className="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close"
-          className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
-        >
-          <X className="w-3.5 h-3.5" />
-        </button>
-      </div>
-    );
-  }
-
   return (
     <div
       ref={panelRef}
@@ -204,25 +165,14 @@ export function RegisterStoreModal({
           </div>
         </div>
 
-        <div className="flex items-center gap-1 shrink-0">
-          <button
-            type="button"
-            onClick={() => setMinimized(true)}
-            className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 rounded-md cursor-pointer"
-            aria-label="Minimize panel"
-            title="Minimize"
-          >
-            <Minus className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 rounded-md cursor-pointer"
-            aria-label="Close panel"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 rounded-md cursor-pointer shrink-0"
+          aria-label="Close panel"
+        >
+          <X className="w-4 h-4" />
+        </button>
       </div>
 
       <form
