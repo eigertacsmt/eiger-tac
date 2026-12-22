@@ -9,6 +9,11 @@ interface StoreSearchSelectProps {
   onSelect: (storeId: string) => void;
 }
 
+function isPlaceholderSiteCode(code?: string | null): boolean {
+  const normalized = code?.trim().toLowerCase() || '';
+  return !normalized || normalized === '02' || normalized === '-';
+}
+
 export function StoreSearchSelect({
   id = 'portal-store-select',
   stores,
@@ -22,8 +27,12 @@ export function StoreSearchSelect({
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
 
+  const selectedHasPlaceholderCode = selectedStore
+    ? isPlaceholderSiteCode(selectedStore.code)
+    : false;
+
   const displayLabel = selectedStore
-    ? `${selectedStore.name} (${selectedStore.code})${
+    ? `${selectedStore.name} (${selectedHasPlaceholderCode ? 'NO-SITE' : selectedStore.code})${
         selectedStore.status === 'Paused' ? ' — Paused' : ''
       }`
     : '';
@@ -63,7 +72,7 @@ export function StoreSearchSelect({
       setQuery('');
       const idx = selectedStore
         ? stores.findIndex((s) => s.id === selectedStore.id)
-        : 0;
+        : -1;
       setActiveIndex(idx >= 0 ? idx : 0);
     }
   };
@@ -124,7 +133,7 @@ export function StoreSearchSelect({
           aria-controls={`${id}-listbox`}
           aria-label="Search and select ordering store"
           value={open ? query : displayLabel}
-          placeholder="Search store name, code, or region..."
+          placeholder="Pilih / cari toko atau kode site..."
           onFocus={handleOpen}
           onClick={handleOpen}
           onChange={(e) => {
@@ -134,7 +143,11 @@ export function StoreSearchSelect({
           }}
           onKeyDown={handleKeyDown}
           autoComplete="off"
-          className="w-full pl-9 pr-14 py-2 text-sm font-medium text-slate-900 placeholder:font-normal placeholder:text-slate-400 bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600 truncate"
+          className={`w-full pl-9 pr-14 py-2 text-sm font-medium placeholder:font-normal placeholder:text-slate-400 bg-white border rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600 truncate ${
+            !selectedStore || selectedHasPlaceholderCode
+              ? 'border-amber-400 text-amber-950'
+              : 'border-slate-300 text-slate-900'
+          }`}
         />
         <div className="absolute right-1.5 flex items-center gap-0.5">
           {open && query && (
@@ -198,6 +211,7 @@ export function StoreSearchSelect({
               filteredStores.map((store, idx) => {
                 const isSelected = store.id === selectedStore?.id;
                 const isHighlighted = idx === activeIndex;
+                const missingCode = isPlaceholderSiteCode(store.code);
                 return (
                   <li
                     key={store.id}
@@ -217,6 +231,11 @@ export function StoreSearchSelect({
                         <span className="text-sm font-medium text-slate-900 truncate">
                           {store.name}
                         </span>
+                        {missingCode && (
+                          <span className="text-[10px] font-semibold text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded shrink-0">
+                            No Site
+                          </span>
+                        )}
                         {store.status === 'Paused' && (
                           <span className="text-[11px] font-medium text-amber-700 shrink-0">
                             Paused
@@ -224,7 +243,10 @@ export function StoreSearchSelect({
                         )}
                       </div>
                       <p className="text-xs text-slate-500 truncate">
-                        <span className="font-mono">{store.code}</span> · {store.region}
+                        <span className="font-mono">
+                          {missingCode ? 'Kode site kosong / 02' : store.code}
+                        </span>{' '}
+                        · {store.region}
                         {store.contactName ? ` · ${store.contactName}` : ''}
                       </p>
                     </div>
