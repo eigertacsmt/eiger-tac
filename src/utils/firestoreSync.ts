@@ -15,6 +15,16 @@ const ORDERS_COL = 'orders';
 const STORES_COL = 'stores';
 const CHUNK_SIZE = 400; // Aman di bawah batas 500 operasi per batch Firestore
 
+function stripUndefined<T extends Record<string, unknown>>(obj: T): Partial<T> {
+  const clean: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(obj)) {
+    if (value !== undefined) {
+      clean[key] = value;
+    }
+  }
+  return clean as Partial<T>;
+}
+
 // Listener real-time untuk katalog inventory (~960 SKU)
 export function subscribeInventory(
   onData: (items: InventoryItem[]) => void,
@@ -83,7 +93,11 @@ export function subscribeStores(
 // Simpan 1 item inventory ke Firestore
 export async function saveInventoryItemToCloud(item: InventoryItem): Promise<void> {
   const docId = item.id || item.sku;
-  await setDoc(doc(db, INVENTORY_COL, docId), { ...item, id: docId }, { merge: true });
+  await setDoc(
+    doc(db, INVENTORY_COL, docId),
+    stripUndefined({ ...item, id: docId }),
+    { merge: true }
+  );
 }
 
 // Hapus 1 item inventory dari Firestore
@@ -99,7 +113,7 @@ export async function syncInventoryBatchToCloud(items: InventoryItem[]): Promise
     for (const item of chunk) {
       const docId = item.id || item.sku;
       const ref = doc(collection(db, INVENTORY_COL), docId);
-      batch.set(ref, { ...item, id: docId }, { merge: true });
+      batch.set(ref, stripUndefined({ ...item, id: docId }), { merge: true });
     }
     await batch.commit();
   }
@@ -107,7 +121,11 @@ export async function syncInventoryBatchToCloud(items: InventoryItem[]): Promise
 
 // Simpan / update 1 order ke Firestore
 export async function saveOrderToCloud(order: StockOrder): Promise<void> {
-  await setDoc(doc(db, ORDERS_COL, order.id), order, { merge: true });
+  await setDoc(
+    doc(db, ORDERS_COL, order.id),
+    stripUndefined({ ...order, id: order.id }),
+    { merge: true }
+  );
 }
 
 // Hapus 1 order dari Firestore
@@ -117,7 +135,11 @@ export async function deleteOrderFromCloud(orderId: string): Promise<void> {
 
 // Simpan / update 1 store ke Firestore
 export async function saveStoreToCloud(store: StoreBranch): Promise<void> {
-  await setDoc(doc(db, STORES_COL, store.id), store, { merge: true });
+  await setDoc(
+    doc(db, STORES_COL, store.id),
+    stripUndefined({ ...store, id: store.id }),
+    { merge: true }
+  );
 }
 
 // Hapus 1 store dari Firestore
@@ -132,7 +154,7 @@ export async function syncStoresBatchToCloud(stores: StoreBranch[]): Promise<voi
     const chunk = stores.slice(i, i + CHUNK_SIZE);
     for (const store of chunk) {
       const ref = doc(collection(db, STORES_COL), store.id);
-      batch.set(ref, store, { merge: true });
+      batch.set(ref, stripUndefined({ ...store, id: store.id }), { merge: true });
     }
     await batch.commit();
   }
