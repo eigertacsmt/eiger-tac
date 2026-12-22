@@ -133,7 +133,7 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
   const [stockFilter, setStockFilter] = useState<StockFilter>('All');
   const [catalogSort, setCatalogSort] = useState<CatalogSort>('name-asc');
   const [catalogPage, setCatalogPage] = useState(1);
-  const [catalogPageSize, setCatalogPageSize] = useState(25);
+  const [catalogPageSize, setCatalogPageSize] = useState(10);
   const [trackSearch, setTrackSearch] = useState('');
   const [trackStatusFilter, setTrackStatusFilter] = useState<TrackStatusFilter>('All');
   const [trackTypeFilter, setTrackTypeFilter] = useState<TrackTypeFilter>('All');
