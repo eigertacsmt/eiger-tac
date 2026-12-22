@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Search,
   Plus,
@@ -34,6 +34,7 @@ import { compressImageToDataUrl, MAX_IMAGE_FILE_BYTES } from '../utils/image';
 import { StoreSearchSelect } from './StoreSearchSelect';
 import { RegisterStoreModal } from './RegisterStoreModal';
 import { PortalGuideModal } from './PortalGuideModal';
+import { SiteCodeBubble } from './SiteCodeBubble';
 import { Pagination } from './Pagination';
 import {
   DateRangeFilter,
@@ -152,6 +153,7 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
   const [recentOrder, setRecentOrder] = useState<StockOrder | null>(null);
   const [registerStoreOpen, setRegisterStoreOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
+  const [siteBubbleDismissed, setSiteBubbleDismissed] = useState(false);
 
   const activeStores = useMemo(
     () => stores.filter((s) => s.status === 'Active'),
@@ -160,6 +162,14 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
 
   const selectedStore =
     stores.find((s) => s.id === activeStoreId) || activeStores[0] || stores[0] || null;
+
+  const isSiteCodeMissing = !selectedStore || !selectedStore.code?.trim();
+
+  useEffect(() => {
+    if (isSiteCodeMissing) {
+      setSiteBubbleDismissed(false);
+    }
+  }, [selectedStore?.id, isSiteCodeMissing]);
 
   const categories = useMemo(() => {
     const set = new Set(inventory.map((i) => i.category));
@@ -366,6 +376,10 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
   );
 
   const setItemQty = (sku: string, qty: number, maxStock: number) => {
+    if (isSiteCodeMissing) {
+      setSiteBubbleDismissed(false);
+      return;
+    }
     const safe = Math.max(0, Math.min(maxStock, Math.floor(qty)));
     setCart((prev) => {
       if (safe <= 0) {
@@ -406,6 +420,10 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
   };
 
   const handleSubmitOrder = () => {
+    if (isSiteCodeMissing) {
+      setSiteBubbleDismissed(false);
+      return;
+    }
     if (!selectedStore || cartLines.length === 0) return;
     const created = placeOrder({
       storeId: selectedStore.id,
@@ -456,6 +474,15 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
             setCart({});
             setRecentOrder(null);
           }}
+        />
+        <SiteCodeBubble
+          open={!siteBubbleDismissed}
+          message="Silahkan isi kode site terlebih dahulu"
+          onAction={() => {
+            setSiteBubbleDismissed(true);
+            setRegisterStoreOpen(true);
+          }}
+          onClose={() => setSiteBubbleDismissed(true)}
         />
       </div>
     );
@@ -1609,6 +1636,17 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
 
       {/* Indonesian Portal Usage Guide Modal */}
       <PortalGuideModal open={guideOpen} onClose={() => setGuideOpen(false)} />
+
+      {/* Persistent floating bubble until user clicks Tutup */}
+      <SiteCodeBubble
+        open={isSiteCodeMissing && !siteBubbleDismissed}
+        message="Silahkan isi kode site terlebih dahulu"
+        onAction={() => {
+          setSiteBubbleDismissed(true);
+          setRegisterStoreOpen(true);
+        }}
+        onClose={() => setSiteBubbleDismissed(true)}
+      />
     </div>
   );
 }
