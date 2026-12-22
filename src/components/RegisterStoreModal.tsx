@@ -161,7 +161,7 @@ export function RegisterStoreModal({
           onClick={() => setMinimized(false)}
           aria-label="Restore Register New Store"
           className="p-1 text-slate-500 hover:text-slate-900 cursor-pointer"
-          title="Buka kembali di tengah"
+          title="Buka kembali"
         >
           <Maximize2 className="w-3.5 h-3.5" />
         </button>
@@ -183,11 +183,11 @@ export function RegisterStoreModal({
       style={{
         left: '50%',
         top: '50%',
-        transform: `translate3d(-50%, calc(-50% + ${scrollShiftY}px), 0)`,
+        transform: `translate3d(-50%, calc(-50% - 72px + ${scrollShiftY}px), 0)`,
       }}
       role="dialog"
       aria-label="Register New Store"
-      className="fixed z-50 w-[calc(100vw-2rem)] max-w-lg rounded-2xl border border-slate-200 bg-white shadow-[0_24px_70px_-15px_rgba(15,23,42,0.35)] overflow-hidden transition-transform duration-150 ease-out"
+      className="fixed z-50 w-[calc(100vw-2rem)] max-w-lg max-h-[calc(100vh-5rem)] rounded-2xl border border-slate-200 bg-white shadow-[0_24px_70px_-15px_rgba(15,23,42,0.35)] overflow-hidden transition-transform duration-150 ease-out"
     >
       <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50/90 flex items-start justify-between gap-3 select-none">
         <div className="flex items-start gap-3">
