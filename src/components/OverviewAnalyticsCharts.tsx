@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { PieChart, Store } from 'lucide-react';
+import { Calendar, PieChart, Store } from 'lucide-react';
 import { InventoryItem, OrderStatus, RequestType, StockOrder, StoreBranch } from '../types';
 
 interface OverviewAnalyticsChartsProps {
@@ -9,6 +9,8 @@ interface OverviewAnalyticsChartsProps {
   initialCategoryLimit?: number;
   initialStoreLimit?: number;
 }
+
+type RangePreset = '1M' | '1W' | '1D' | 'CUSTOM' | 'ALL';
 
 interface CategoryBreakdownRow {
   category: string;
@@ -22,11 +24,6 @@ interface StoreOutflowRow {
   qty: number;
   orders: number;
   categories: CategoryBreakdownRow[];
-}
-
-interface MonthOption {
-  key: string; // YYYY-MM
-  label: string;
 }
 
 const ACTIVE_OR_DELIVERED_STATUSES = new Set<OrderStatus>([
@@ -75,21 +72,37 @@ function getOrderDate(order: StockOrder): Date | null {
   return parseOrderDate(order.createdAt || order.updatedAt);
 }
 
-function getMonthKey(date: Date): string {
+function toInputDateValue(date: Date): string {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, '0');
-  return `${year}-${month}`;
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
 }
 
-function formatMonthLabel(monthKey: string): string {
-  const [yearStr, monthStr] = monthKey.split('-');
-  const year = Number(yearStr);
-  const monthIndex = Number(monthStr) - 1;
-  if (!year || monthIndex < 0 || monthIndex > 11) return monthKey;
+function parseDateInputStart(value: string): Date | null {
+  if (!value) return null;
+  const [y, m, d] = value.split('-').map(Number);
+  if (!y || !m || !d) return null;
+  const dt = new Date(y, m - 1, d, 0, 0, 0, 0);
+  return Number.isNaN(dt.getTime()) ? null : dt;
+}
+
+function parseDateInputEnd(value: string): Date | null {
+  if (!value) return null;
+  const [y, m, d] = value.split('-').map(Number);
+  if (!y || !m || !d) return null;
+  const dt = new Date(y, m - 1, d, 23, 59, 59, 999);
+  return Number.isNaN(dt.getTime()) ? null : dt;
+}
+
+function formatShortDate(value: string): string {
+  const dt = parseDateInputStart(value);
+  if (!dt) return value;
   return new Intl.DateTimeFormat('id-ID', {
-    month: 'long',
+    day: 'numeric',
+    month: 'short',
     year: 'numeric',
-  }).format(new Date(year, monthIndex, 1));
+  }).format(dt);
 }
 
 export function OverviewAnalyticsCharts({
@@ -99,10 +112,17 @@ export function OverviewAnalyticsCharts({
   initialCategoryLimit = 8,
   initialStoreLimit = 10,
 }: OverviewAnalyticsChartsProps) {
-  const currentMonthKey = useMemo(() => getMonthKey(new Date()), []);
+  const todayInput = useMemo(() => toInputDateValue(new Date()), []);
+  const monthAgoInput = useMemo(() => {
+    const d = new Date();
+    d.setDate(d.getDate() - 30);
+    return toInputDateValue(d);
+  }, []);
 
   const [typeFilter, setTypeFilter] = useState<'ALL' | RequestType>('ALL');
-  const [selectedMonth, setSelectedMonth] = useState<string>(currentMonthKey);
+  const [rangePreset, setRangePreset] = useState<RangePreset>('1M');
+  const [customStartDate, setCustomStartDate] = useState<string>(monthAgoInput);
+  const [customEndDate, setCustomEndDate] = useState<string>(todayInput);
   const [selectedStoreId, setSelectedStoreId] = useState<string>('');
   const [storeQuery, setStoreQuery] = useState('');
   const [showAllCategories, setShowAllCategories] = useState(false);
@@ -124,27 +144,37 @@ export function OverviewAnalyticsCharts({
     });
   }, [orders, typeFilter]);
 
-  const monthOptions = useMemo<MonthOption[]>(() => {
-    const keys = new Set<string>([currentMonthKey]);
-    for (const order of statusFilteredOrders) {
-      const date = getOrderDate(order);
-      if (date) keys.add(getMonthKey(date));
-    }
-    return Array.from(keys)
-      .sort((a, b) => b.localeCompare(a))
-      .map((key) => ({
-        key,
-        label: key === currentMonthKey ? `${formatMonthLabel(key)} (bulan ini)` : formatMonthLabel(key),
-      }));
-  }, [statusFilteredOrders, currentMonthKey]);
-
   const activeOrDeliveredOrders = useMemo(() => {
-    if (selectedMonth === 'ALL') return statusFilteredOrders;
+    if (rangePreset === 'ALL') return statusFilteredOrders;
+
+    const now = new Date();
+    let start: Date | null = null;
+    let end: Date | null = now;
+
+    if (rangePreset === '1D') {
+      start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
+    } else if (rangePreset === '1W') {
+      start = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+    } else if (rangePreset === '1M') {
+      start = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+    } else if (rangePreset === 'CUSTOM') {
+      start = parseDateInputStart(customStartDate);
+      end = parseDateInputEnd(customEndDate);
+      if (start && end && start > end) {
+        const tmp = start;
+        start = new Date(end.getFullYear(), end.getMonth(), end.getDate(), 0, 0, 0, 0);
+        end = new Date(tmp.getFullYear(), tmp.getMonth(), tmp.getDate(), 23, 59, 59, 999);
+      }
+    }
+
     return statusFilteredOrders.filter((order) => {
-      const date = getOrderDate(order);
-      return date ? getMonthKey(date) === selectedMonth : false;
+      const dt = getOrderDate(order);
+      if (!dt) return false;
+      if (start && dt < start) return false;
+      if (end && dt > end) return false;
+      return true;
     });
-  }, [statusFilteredOrders, selectedMonth]);
+  }, [statusFilteredOrders, rangePreset, customStartDate, customEndDate]);
 
   const categoryOutflow = useMemo(() => {
     const totals = new Map<string, number>();
@@ -278,44 +308,79 @@ export function OverviewAnalyticsCharts({
     [storeOutflow, selectedStoreId]
   );
 
-  const monthSuffix =
-    selectedMonth === 'ALL'
-      ? 'Semua Bulan'
-      : selectedMonth === currentMonthKey
-        ? 'Bulan Ini'
-        : formatMonthLabel(selectedMonth);
+  const rangeLabel = useMemo(() => {
+    if (rangePreset === '1M') return '1 bulan';
+    if (rangePreset === '1W') return '1 minggu';
+    if (rangePreset === '1D') return '1 hari';
+    if (rangePreset === 'ALL') return 'Semua waktu';
+    if (customStartDate && customEndDate) {
+      return `${formatShortDate(customStartDate)} – ${formatShortDate(customEndDate)}`;
+    }
+    return 'Custom';
+  }, [rangePreset, customStartDate, customEndDate]);
 
   return (
     <section className="space-y-4">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2">
         <div>
           <h2 className="text-sm font-semibold text-slate-900">
             Stock Outflow & Store Demand
           </h2>
           <p className="text-xs text-slate-500">
-            Hanya dari order aktif & terkirim (Pending, Checking, Manager Approval, Delivered) · {monthSuffix}
+            Hanya dari order aktif & terkirim (Pending, Checking, Manager Approval, Delivered) · {rangeLabel}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
-          <select
-            value={selectedMonth}
-            onChange={(e) => {
-              setSelectedMonth(e.target.value);
-              setSelectedStoreId('');
-              setShowAllCategories(false);
-              setShowAllStores(false);
-            }}
-            aria-label="Pilih bulan diagram"
-            className="px-2.5 py-1.5 text-xs font-medium bg-white border border-slate-300 rounded-lg text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-600 cursor-pointer"
-          >
-            {monthOptions.map((opt) => (
-              <option key={opt.key} value={opt.key}>
-                {opt.label}
-              </option>
-            ))}
-            <option value="ALL">Semua bulan</option>
-          </select>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex items-center gap-1.5">
+            <select
+              value={rangePreset}
+              onChange={(e) => {
+                setRangePreset(e.target.value as RangePreset);
+                setSelectedStoreId('');
+                setShowAllCategories(false);
+                setShowAllStores(false);
+              }}
+              aria-label="Pilih rentang waktu diagram"
+              className="px-2.5 py-1.5 text-xs font-medium bg-white border border-slate-300 rounded-lg text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-600 cursor-pointer"
+            >
+              <option value="1M">1 bulan</option>
+              <option value="1W">1 minggu</option>
+              <option value="1D">1 hari</option>
+              <option value="CUSTOM">Custom</option>
+              <option value="ALL">Semua waktu</option>
+            </select>
+
+            {rangePreset === 'CUSTOM' && (
+              <div className="inline-flex flex-wrap items-center gap-1.5 bg-white border border-slate-300 rounded-lg px-2 py-1">
+                <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <input
+                  type="date"
+                  value={customStartDate}
+                  max={customEndDate || todayInput}
+                  onChange={(e) => {
+                    setCustomStartDate(e.target.value);
+                    setSelectedStoreId('');
+                  }}
+                  aria-label="Tanggal mulai"
+                  className="text-xs text-slate-700 focus:outline-none cursor-pointer"
+                />
+                <span className="text-xs text-slate-400">–</span>
+                <input
+                  type="date"
+                  value={customEndDate}
+                  min={customStartDate || undefined}
+                  max={todayInput}
+                  onChange={(e) => {
+                    setCustomEndDate(e.target.value);
+                    setSelectedStoreId('');
+                  }}
+                  aria-label="Tanggal akhir"
+                  className="text-xs text-slate-700 focus:outline-none cursor-pointer"
+                />
+              </div>
+            )}
+          </div>
 
           <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
             {(['ALL', 'EA', 'RETUR'] as const).map((type) => (
@@ -347,7 +412,7 @@ export function OverviewAnalyticsCharts({
             <div className="flex items-center gap-2">
               <PieChart className="w-4 h-4 text-blue-700" />
               <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-600">
-                Barang Keluar per Kategori · {monthSuffix}
+                Barang Keluar per Kategori · {rangeLabel}
               </h3>
             </div>
             <span className="text-xs font-mono tabular-nums text-slate-500">
@@ -357,7 +422,7 @@ export function OverviewAnalyticsCharts({
 
           {pieSlices.length === 0 ? (
             <p className="text-xs text-slate-400 py-8 text-center">
-              Belum ada data barang keluar pada {monthSuffix.toLowerCase()}.
+              Belum ada data barang keluar pada rentang {rangeLabel.toLowerCase()}.
             </p>
           ) : (
             <>
@@ -419,7 +484,7 @@ export function OverviewAnalyticsCharts({
             <div className="flex items-center gap-2">
               <Store className="w-4 h-4 text-emerald-700" />
               <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-600">
-                Permintaan per Site Store · {monthSuffix}
+                Permintaan per Site Store · {rangeLabel}
               </h3>
             </div>
             <span className="text-xs text-slate-400">
@@ -443,7 +508,7 @@ export function OverviewAnalyticsCharts({
 
           {visibleStores.length === 0 ? (
             <p className="text-xs text-slate-400 py-8 text-center">
-              Belum ada permintaan store pada {monthSuffix.toLowerCase()}.
+              Belum ada permintaan store pada rentang {rangeLabel.toLowerCase()}.
             </p>
           ) : (
             <>
@@ -524,13 +589,4 @@ export function OverviewAnalyticsCharts({
                 >
                   {showAllStores
                     ? 'Tampilkan ringkas'
-                    : `Lihat semua (${filteredStores.length} store)`}
-                </button>
-              )}
-            </>
-          )}
-        </div>
-      </div>
-    </section>
-  );
-}
+                    :
