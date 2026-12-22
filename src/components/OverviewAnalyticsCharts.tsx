@@ -34,26 +34,20 @@ const ACTIVE_OR_DELIVERED_STATUSES = new Set<OrderStatus>([
 ]);
 
 const PIE_COLORS = [
-  '#1d4ed8', // blue-700
-  '#059669', // emerald-600
-  '#d97706', // amber-600
-  '#e11d48', // rose-600
-  '#7c3aed', // violet-600
-  '#0891b2', // cyan-600
-  '#4f46e5', // indigo-600
-  '#475569', // slate-600
+  '#1d4ed8',
+  '#059669',
+  '#d97706',
+  '#e11d48',
+  '#7c3aed',
+  '#0891b2',
+  '#4f46e5',
+  '#475569',
 ];
 
 function parseOrderDate(value: unknown): Date | null {
   if (!value) return null;
-  if (value instanceof Date) {
-    return Number.isNaN(value.getTime()) ? null : value;
-  }
-  if (typeof value === 'number') {
-    const d = new Date(value);
-    return Number.isNaN(d.getTime()) ? null : d;
-  }
-  if (typeof value === 'string') {
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value;
+  if (typeof value === 'number' || typeof value === 'string') {
     const d = new Date(value);
     return Number.isNaN(d.getTime()) ? null : d;
   }
@@ -73,30 +67,24 @@ function getOrderDate(order: StockOrder): Date | null {
 }
 
 function toInputDateValue(date: Date): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
 }
 
-function parseDateInputStart(value: string): Date | null {
+function parseDateInput(value: string, endOfDay: boolean): Date | null {
   if (!value) return null;
   const [y, m, d] = value.split('-').map(Number);
   if (!y || !m || !d) return null;
-  const dt = new Date(y, m - 1, d, 0, 0, 0, 0);
-  return Number.isNaN(dt.getTime()) ? null : dt;
-}
-
-function parseDateInputEnd(value: string): Date | null {
-  if (!value) return null;
-  const [y, m, d] = value.split('-').map(Number);
-  if (!y || !m || !d) return null;
-  const dt = new Date(y, m - 1, d, 23, 59, 59, 999);
+  const dt = endOfDay
+    ? new Date(y, m - 1, d, 23, 59, 59, 999)
+    : new Date(y, m - 1, d, 0, 0, 0, 0);
   return Number.isNaN(dt.getTime()) ? null : dt;
 }
 
 function formatShortDate(value: string): string {
-  const dt = parseDateInputStart(value);
+  const dt = parseDateInput(value, false);
   if (!dt) return value;
   return new Intl.DateTimeFormat('id-ID', {
     day: 'numeric',
@@ -158,8 +146,8 @@ export function OverviewAnalyticsCharts({
     } else if (rangePreset === '1M') {
       start = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
     } else if (rangePreset === 'CUSTOM') {
-      start = parseDateInputStart(customStartDate);
-      end = parseDateInputEnd(customEndDate);
+      start = parseDateInput(customStartDate, false);
+      end = parseDateInput(customEndDate, true);
       if (start && end && start > end) {
         const tmp = start;
         start = new Date(end.getFullYear(), end.getMonth(), end.getDate(), 0, 0, 0, 0);
@@ -208,9 +196,7 @@ export function OverviewAnalyticsCharts({
 
     for (const order of activeOrDeliveredOrders) {
       const store = storeMap.get(order.storeId);
-      const label = store
-        ? `${store.code?.trim() || '-'} · ${store.name}`
-        : order.storeId;
+      const label = store ? `${store.code?.trim() || '-'} · ${store.name}` : order.storeId;
 
       const current = totals.get(order.storeId) || {
         storeId: order.storeId,
@@ -225,21 +211,15 @@ export function OverviewAnalyticsCharts({
 
       for (const line of order.items) {
         const category = skuCategoryMap.get(line.sku) || 'Uncategorized';
-        current.categoryMap.set(
-          category,
-          (current.categoryMap.get(category) || 0) + line.qty
-        );
+        current.categoryMap.set(category, (current.categoryMap.get(category) || 0) + line.qty);
       }
 
       totals.set(order.storeId, current);
     }
 
     const rows: StoreOutflowRow[] = Array.from(totals.values()).map((entry) => {
-      const categoryTotalUnits = Array.from(entry.categoryMap.values()).reduce(
-        (sum, q) => sum + q,
-        0
-      );
-      const denom = categoryTotalUnits > 0 ? categoryTotalUnits : entry.qty;
+      const catSum = Array.from(entry.categoryMap.values()).reduce((sum, q) => sum + q, 0);
+      const denom = catSum > 0 ? catSum : entry.qty;
 
       const categories: CategoryBreakdownRow[] = Array.from(entry.categoryMap.entries())
         .map(([category, qty]) => ({
@@ -270,9 +250,7 @@ export function OverviewAnalyticsCharts({
   const visibleCategories = showAllCategories
     ? categoryOutflow
     : categoryOutflow.slice(0, initialCategoryLimit);
-  const visibleStores = showAllStores
-    ? filteredStores
-    : filteredStores.slice(0, initialStoreLimit);
+  const visibleStores = showAllStores ? filteredStores : filteredStores.slice(0, initialStoreLimit);
 
   const totalOutflowUnits = categoryOutflow.reduce((sum, row) => sum + row.qty, 0);
   const maxStoreQty = Math.max(1, ...visibleStores.map((row) => row.qty));
@@ -323,11 +301,10 @@ export function OverviewAnalyticsCharts({
     <section className="space-y-4">
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2">
         <div>
-          <h2 className="text-sm font-semibold text-slate-900">
-            Stock Outflow & Store Demand
-          </h2>
+          <h2 className="text-sm font-semibold text-slate-900">Stock Outflow & Store Demand</h2>
           <p className="text-xs text-slate-500">
-            Hanya dari order aktif & terkirim (Pending, Checking, Manager Approval, Delivered) · {rangeLabel}
+            Hanya dari order aktif & terkirim (Pending, Checking, Manager Approval, Delivered) ·{' '}
+            {rangeLabel}
           </p>
         </div>
 
@@ -406,7 +383,6 @@ export function OverviewAnalyticsCharts({
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-        {/* Diagram 1: Barang keluar per kategori (diagram bulat / donut) */}
         <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -478,7 +454,6 @@ export function OverviewAnalyticsCharts({
           )}
         </div>
 
-        {/* Diagram 2: Permintaan per site store + kategori (%) */}
         <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -487,9 +462,7 @@ export function OverviewAnalyticsCharts({
                 Permintaan per Site Store · {rangeLabel}
               </h3>
             </div>
-            <span className="text-xs text-slate-400">
-              {storeOutflow.length} store
-            </span>
+            <span className="text-xs text-slate-400">{storeOutflow.length} store</span>
           </div>
 
           {storeOutflow.length > 0 && (
@@ -569,7 +542,9 @@ export function OverviewAnalyticsCharts({
 
               {selectedStore && (
                 <div className="pt-2 border-t border-slate-100 text-[11px] text-slate-600 flex flex-wrap items-center gap-1.5">
-                  <span className="font-medium text-slate-800">Kategori {selectedStore.label}:</span>
+                  <span className="font-medium text-slate-800">
+                    Kategori {selectedStore.label}:
+                  </span>
                   {selectedStore.categories.map((cat) => (
                     <span
                       key={cat.category}
@@ -589,4 +564,13 @@ export function OverviewAnalyticsCharts({
                 >
                   {showAllStores
                     ? 'Tampilkan ringkas'
-                    :
+                    : `Lihat semua (${filteredStores.length} store)`}
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
