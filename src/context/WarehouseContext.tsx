@@ -83,7 +83,7 @@ function buildInitialState(): PersistedState {
     exportLogs: SEED_EXPORT_LOGS,
     notifications: [],
     settings: DEFAULT_SETTINGS,
-    activeStoreId: SEED_STORES[0].id,
+    activeStoreId: '',
     lastSyncedAt: new Date().toISOString(),
   };
 }
@@ -169,7 +169,7 @@ function loadPersistedState(): PersistedState {
       exportLogs: Array.isArray(parsed.exportLogs) ? parsed.exportLogs : [],
       notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
       settings: mergedSettings,
-      activeStoreId: parsed.activeStoreId || parsed.stores[0]?.id || '',
+      activeStoreId: typeof parsed.activeStoreId === 'string' ? parsed.activeStoreId : '',
       lastSyncedAt: parsed.lastSyncedAt || new Date().toISOString(),
     };
   } catch {
@@ -351,7 +351,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
           stores: remoteStores,
           activeStoreId: remoteStores.some((s) => s.id === prev.activeStoreId)
             ? prev.activeStoreId
-            : remoteStores[0]?.id || '',
+            : '',
           lastSyncedAt: new Date().toISOString(),
         }));
       },
@@ -1491,7 +1491,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
           console.error('[RTDB] clearAllStores:', err)
         );
       }
-      return { ...prev, stores: [], lastSyncedAt: new Date().toISOString() };
+      return { ...prev, stores: [], activeStoreId: '', lastSyncedAt: new Date().toISOString() };
     });
   }, []);
 
@@ -1525,7 +1525,9 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
         return {
           ...prev,
           stores: finalStores,
-          activeStoreId: finalStores[0]?.id || '',
+          activeStoreId: finalStores.some((s) => s.id === prev.activeStoreId)
+            ? prev.activeStoreId
+            : '',
           lastSyncedAt: now,
         };
       });
