@@ -10,11 +10,17 @@ interface OverviewAnalyticsChartsProps {
   initialStoreLimit?: number;
 }
 
+interface CategoryBreakdownRow {
+  category: string;
+  qty: number;
+}
+
 interface StoreOutflowRow {
   storeId: string;
   label: string;
   qty: number;
   orders: number;
+  categories: CategoryBreakdownRow[];
 }
 
 const ACTIVE_OR_DELIVERED_STATUSES = new Set<OrderStatus>([
@@ -83,25 +89,57 @@ export function OverviewAnalyticsCharts({
       storeMap.set(store.id, store);
     }
 
-    const totals = new Map<string, StoreOutflowRow>();
+    const totals = new Map<
+      string,
+      {
+        storeId: string;
+        label: string;
+        qty: number;
+        orders: number;
+        categoryMap: Map<string, number>;
+      }
+    >();
+
     for (const order of activeOrDeliveredOrders) {
       const store = storeMap.get(order.storeId);
       const label = store
         ? `${store.code?.trim() || '-'} · ${store.name}`
         : order.storeId;
+
       const current = totals.get(order.storeId) || {
         storeId: order.storeId,
         label,
         qty: 0,
         orders: 0,
+        categoryMap: new Map<string, number>(),
       };
+
       current.qty += order.totalUnits;
       current.orders += 1;
+
+      for (const line of order.items) {
+        const category = skuCategoryMap.get(line.sku) || 'Uncategorized';
+        current.categoryMap.set(
+          category,
+          (current.categoryMap.get(category) || 0) + line.qty
+        );
+      }
+
       totals.set(order.storeId, current);
     }
 
-    return Array.from(totals.values()).sort((a, b) => b.qty - a.qty);
-  }, [activeOrDeliveredOrders, stores]);
+    const rows: StoreOutflowRow[] = Array.from(totals.values()).map((entry) => ({
+      storeId: entry.storeId,
+      label: entry.label,
+      qty: entry.qty,
+      orders: entry.orders,
+      categories: Array.from(entry.categoryMap.entries())
+        .map(([category, qty]) => ({ category, qty }))
+        .sort((a, b) => b.qty - a.qty),
+    }));
+
+    return rows.sort((a, b) => b.qty - a.qty);
+  }, [activeOrDeliveredOrders, stores, skuCategoryMap]);
 
   const filteredStores = useMemo(() => {
     const q = storeQuery.trim().toLowerCase();
@@ -144,6 +182,11 @@ export function OverviewAnalyticsCharts({
     );
     return `conic-gradient(${stops.join(', ')})`;
   }, [pieSlices]);
+
+  const selectedStore = useMemo(
+    () => storeOutflow.find((st) => st.storeId === selectedStoreId) || null,
+    [storeOutflow, selectedStoreId]
+  );
 
   return (
     <section className="space-y-4">
@@ -252,7 +295,7 @@ export function OverviewAnalyticsCharts({
           )}
         </div>
 
-        {/* Diagram 2: Permintaan per site store */}
+        {/* Diagram 2: Permintaan per site store + kategori */}
         <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -289,12 +332,17 @@ export function OverviewAnalyticsCharts({
               <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1">
                 {visibleStores.map((st) => {
                   const isSelected = st.storeId === selectedStoreId;
+                  const topCats = st.categories.slice(0, 3);
+                  const extraCats = st.categories.length - topCats.length;
+
                   return (
                     <button
                       key={st.storeId}
                       type="button"
-                      onClick={() => setSelectedStoreId(st.storeId)}
-                      className={`w-full text-left p-2 rounded-md border transition-colors cursor-pointer ${
+                      onClick={() =>
+                        setSelectedStoreId((prev) => (prev === st.storeId ? '' : st.storeId))
+                      }
+                      className={`w-full text-left p-2.5 rounded-md border transition-colors cursor-pointer ${
                         isSelected
                           ? 'bg-blue-50/80 border-blue-200'
                           : 'bg-white border-transparent hover:bg-slate-50'
@@ -306,16 +354,49 @@ export function OverviewAnalyticsCharts({
                           {st.qty} pcs · {st.orders}x
                         </span>
                       </div>
-                      <div className="h-1.5 bg-slate-100 rounded-full overflow-hidden">
+
+                      <div className="h-1.5 bg-slate-100 rounded-full overflow-hidden mb-1.5">
                         <div
                           className="h-full bg-emerald-600 rounded-full transition-all"
                           style={{ width: `${(st.qty / maxStoreQty) * 100}%` }}
                         />
                       </div>
+
+                      {st.categories.length > 0 && (
+                        <div className="flex flex-wrap gap-1">
+                          {topCats.map((cat) => (
+                            <span
+                              key={cat.category}
+                              className="px-1.5 py-0.5 text-[10px] font-medium bg-slate-100 text-slate-700 rounded"
+                            >
+                              {cat.category} {cat.qty}
+                            </span>
+                          ))}
+                          {extraCats > 0 && (
+                            <span className="px-1.5 py-0.5 text-[10px] font-medium bg-slate-100 text-slate-500 rounded">
+                              +{extraCats}
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </button>
                   );
                 })}
               </div>
+
+              {selectedStore && (
+                <div className="pt-2 border-t border-slate-100 text-[11px] text-slate-600 flex flex-wrap items-center gap-1.5">
+                  <span className="font-medium text-slate-800">Kategori {selectedStore.label}:</span>
+                  {selectedStore.categories.map((cat) => (
+                    <span
+                      key={cat.category}
+                      className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 font-mono"
+                    >
+                      {cat.category} ({cat.qty})
+                    </span>
+                  ))}
+                </div>
+              )}
 
               {filteredStores.length > initialStoreLimit && (
                 <button
