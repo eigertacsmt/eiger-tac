@@ -13,6 +13,7 @@ interface OverviewAnalyticsChartsProps {
 interface CategoryBreakdownRow {
   category: string;
   qty: number;
+  pct: number;
 }
 
 interface StoreOutflowRow {
@@ -128,15 +129,29 @@ export function OverviewAnalyticsCharts({
       totals.set(order.storeId, current);
     }
 
-    const rows: StoreOutflowRow[] = Array.from(totals.values()).map((entry) => ({
-      storeId: entry.storeId,
-      label: entry.label,
-      qty: entry.qty,
-      orders: entry.orders,
-      categories: Array.from(entry.categoryMap.entries())
-        .map(([category, qty]) => ({ category, qty }))
-        .sort((a, b) => b.qty - a.qty),
-    }));
+    const rows: StoreOutflowRow[] = Array.from(totals.values()).map((entry) => {
+      const categoryTotalUnits = Array.from(entry.categoryMap.values()).reduce(
+        (sum, q) => sum + q,
+        0
+      );
+      const denom = categoryTotalUnits > 0 ? categoryTotalUnits : entry.qty;
+
+      const categories: CategoryBreakdownRow[] = Array.from(entry.categoryMap.entries())
+        .map(([category, qty]) => ({
+          category,
+          qty,
+          pct: denom > 0 ? Math.round((qty / denom) * 100) : 0,
+        }))
+        .sort((a, b) => b.qty - a.qty);
+
+      return {
+        storeId: entry.storeId,
+        label: entry.label,
+        qty: entry.qty,
+        orders: entry.orders,
+        categories,
+      };
+    });
 
     return rows.sort((a, b) => b.qty - a.qty);
   }, [activeOrDeliveredOrders, stores, skuCategoryMap]);
@@ -295,7 +310,7 @@ export function OverviewAnalyticsCharts({
           )}
         </div>
 
-        {/* Diagram 2: Permintaan per site store + kategori */}
+        {/* Diagram 2: Permintaan per site store + kategori (%) */}
         <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -367,9 +382,9 @@ export function OverviewAnalyticsCharts({
                           {topCats.map((cat) => (
                             <span
                               key={cat.category}
-                              className="px-1.5 py-0.5 text-[10px] font-medium bg-slate-100 text-slate-700 rounded"
+                              className="px-1.5 py-0.5 text-[10px] font-medium bg-slate-100 text-slate-700 rounded tabular-nums"
                             >
-                              {cat.category} {cat.qty}
+                              {cat.category} {cat.qty} ({cat.pct}%)
                             </span>
                           ))}
                           {extraCats > 0 && (
@@ -390,9 +405,9 @@ export function OverviewAnalyticsCharts({
                   {selectedStore.categories.map((cat) => (
                     <span
                       key={cat.category}
-                      className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 font-mono"
+                      className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 font-mono tabular-nums"
                     >
-                      {cat.category} ({cat.qty})
+                      {cat.category} {cat.qty} ({cat.pct}%)
                     </span>
                   ))}
                 </div>
