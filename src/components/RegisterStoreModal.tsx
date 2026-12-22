@@ -1,12 +1,5 @@
-import {
-  FormEvent,
-  PointerEvent as ReactPointerEvent,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
-import { GripHorizontal, Minus, Maximize2, Pin, Store, X } from 'lucide-react';
+import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { Minus, Maximize2, Store, X } from 'lucide-react';
 import { useWarehouse } from '../context/WarehouseContext';
 import { StoreBranch } from '../types';
 
@@ -44,38 +37,12 @@ export function RegisterStoreModal({
   const [address, setAddress] = useState('');
   const [error, setError] = useState('');
   const [minimized, setMinimized] = useState(false);
-  const [autoMinimizeOnScroll, setAutoMinimizeOnScroll] = useState(false);
   const [scrollShiftY, setScrollShiftY] = useState(0);
 
-  const [offset, setOffset] = useState({ x: 0, y: 0 });
-  const [isDragging, setIsDragging] = useState(false);
-
   const panelRef = useRef<HTMLDivElement | null>(null);
-  const dragRef = useRef<{
-    pointerId: number;
-    startX: number;
-    startY: number;
-    originX: number;
-    originY: number;
-  } | null>(null);
   const rafRef = useRef<number | null>(null);
   const lastScrollYRef = useRef(0);
   const scrollIdleTimerRef = useRef<number | null>(null);
-
-  const clampOffset = (x: number, y: number) => {
-    const rect = panelRef.current?.getBoundingClientRect();
-    const width = rect?.width ?? Math.min(512, window.innerWidth - 32);
-    const height = rect?.height ?? 440;
-    const margin = 16;
-
-    const maxX = Math.max(0, (window.innerWidth - width) / 2 - margin);
-    const maxY = Math.max(0, (window.innerHeight - height) / 2 - margin);
-
-    return {
-      x: Math.max(-maxX, Math.min(maxX, x)),
-      y: Math.max(-maxY, Math.min(maxY, y)),
-    };
-  };
 
   useEffect(() => {
     if (!open) return;
@@ -89,7 +56,6 @@ export function RegisterStoreModal({
     setError('');
     setMinimized(false);
     setScrollShiftY(0);
-    setOffset({ x: 0, y: 0 });
     lastScrollYRef.current = window.scrollY;
   }, [open, stores]);
 
@@ -117,12 +83,6 @@ export function RegisterStoreModal({
         const followOffset = Math.max(-6, Math.min(6, -deltaY * 0.08));
         setScrollShiftY(followOffset);
 
-        if (autoMinimizeOnScroll && Math.abs(deltaY) > 6) {
-          setMinimized(true);
-        }
-
-        setOffset((prev) => clampOffset(prev.x * 0.85, prev.y * 0.85));
-
         if (scrollIdleTimerRef.current !== null) {
           window.clearTimeout(scrollIdleTimerRef.current);
         }
@@ -132,49 +92,15 @@ export function RegisterStoreModal({
       });
     };
 
-    const handleResize = () => {
-      setOffset((prev) => clampOffset(prev.x, prev.y));
-    };
-
     window.addEventListener('scroll', handleScroll, { passive: true, capture: true });
-    window.addEventListener('resize', handleResize);
     return () => {
       window.removeEventListener('scroll', handleScroll, { capture: true });
-      window.removeEventListener('resize', handleResize);
       if (rafRef.current !== null) window.cancelAnimationFrame(rafRef.current);
       if (scrollIdleTimerRef.current !== null) window.clearTimeout(scrollIdleTimerRef.current);
     };
-  }, [open, autoMinimizeOnScroll]);
+  }, [open]);
 
   if (!open) return null;
-
-  const handlePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if ((e.target as HTMLElement).closest('button')) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    setIsDragging(true);
-    dragRef.current = {
-      pointerId: e.pointerId,
-      startX: e.clientX,
-      startY: e.clientY,
-      originX: offset.x,
-      originY: offset.y,
-    };
-  };
-
-  const handlePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const drag = dragRef.current;
-    if (!drag || drag.pointerId !== e.pointerId) return;
-    const dx = e.clientX - drag.startX;
-    const dy = e.clientY - drag.startY;
-    setOffset(clampOffset(drag.originX + dx, drag.originY + dy));
-  };
-
-  const handlePointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (dragRef.current?.pointerId === e.pointerId) {
-      dragRef.current = null;
-      setIsDragging(false);
-    }
-  };
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -232,10 +158,7 @@ export function RegisterStoreModal({
         )}
         <button
           type="button"
-          onClick={() => {
-            setOffset({ x: 0, y: 0 });
-            setMinimized(false);
-          }}
+          onClick={() => setMinimized(false)}
           aria-label="Restore Register New Store"
           className="p-1 text-slate-500 hover:text-slate-900 cursor-pointer"
           title="Buka kembali di tengah"
@@ -260,60 +183,28 @@ export function RegisterStoreModal({
       style={{
         left: '50%',
         top: '50%',
-        transform: `translate3d(calc(-50% + ${offset.x}px), calc(-50% + ${offset.y + scrollShiftY}px), 0)`,
+        transform: `translate3d(-50%, calc(-50% + ${scrollShiftY}px), 0)`,
       }}
       role="dialog"
       aria-label="Register New Store"
-      className={`fixed z-50 w-[calc(100vw-2rem)] max-w-lg rounded-2xl border border-slate-200 bg-white shadow-[0_24px_70px_-15px_rgba(15,23,42,0.35)] overflow-hidden ${
-        isDragging ? 'transition-none' : 'transition-transform duration-150 ease-out'
-      }`}
+      className="fixed z-50 w-[calc(100vw-2rem)] max-w-lg rounded-2xl border border-slate-200 bg-white shadow-[0_24px_70px_-15px_rgba(15,23,42,0.35)] overflow-hidden transition-transform duration-150 ease-out"
     >
-      <div
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerUp}
-        className="px-5 py-3.5 border-b border-slate-200 bg-slate-50/90 flex items-start justify-between gap-3 cursor-grab active:cursor-grabbing select-none touch-none"
-      >
+      <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50/90 flex items-start justify-between gap-3 select-none">
         <div className="flex items-start gap-3">
           <div className="w-8 h-8 rounded-lg bg-blue-50 border border-blue-200 flex items-center justify-center shrink-0 mt-0.5">
             <Store className="w-4 h-4 text-blue-700" />
           </div>
           <div>
-            <div className="flex items-center gap-1.5">
-              <h2 className="text-sm font-semibold text-slate-900">
-                Register New Store
-              </h2>
-              <GripHorizontal className="w-4 h-4 text-slate-400" aria-hidden="true" />
-            </div>
+            <h2 className="text-sm font-semibold text-slate-900">
+              Register New Store
+            </h2>
             <p className="text-[11px] text-slate-500 mt-0.5">
-              Mengikuti saat scroll & tetap di tengah · geser header untuk memindah.
+              Mengikuti saat scroll & tetap di tengah.
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
-          <button
-            type="button"
-            onClick={() => setAutoMinimizeOnScroll((prev) => !prev)}
-            className={`p-1.5 rounded-md cursor-pointer ${
-              autoMinimizeOnScroll
-                ? 'text-blue-700 bg-blue-50 hover:bg-blue-100'
-                : 'text-slate-400 hover:text-slate-700 hover:bg-slate-200/60'
-            }`}
-            aria-label={
-              autoMinimizeOnScroll
-                ? 'Matikan auto-minimize saat scroll'
-                : 'Aktifkan auto-minimize saat scroll'
-            }
-            title={
-              autoMinimizeOnScroll
-                ? 'Auto-minimize saat scroll aktif'
-                : 'Auto-minimize saat scroll nonaktif'
-            }
-          >
-            <Pin className="w-4 h-4" />
-          </button>
           <button
             type="button"
             onClick={() => setMinimized(true)}
