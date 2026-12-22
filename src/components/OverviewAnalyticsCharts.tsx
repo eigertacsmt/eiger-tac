@@ -60,11 +60,19 @@ function parseOrderDate(value: unknown): Date | null {
     const d = new Date(value);
     return Number.isNaN(d.getTime()) ? null : d;
   }
-  if (typeof value === 'object' && 'toDate' in value && typeof (value as { toDate: () => unknown }).toDate === 'function') {
+  if (
+    typeof value === 'object' &&
+    'toDate' in value &&
+    typeof (value as { toDate: () => unknown }).toDate === 'function'
+  ) {
     const d = (value as { toDate: () => Date }).toDate();
     return d instanceof Date && !Number.isNaN(d.getTime()) ? d : null;
   }
   return null;
+}
+
+function getOrderDate(order: StockOrder): Date | null {
+  return parseOrderDate(order.createdAt || order.updatedAt);
 }
 
 function getMonthKey(date: Date): string {
@@ -119,7 +127,7 @@ export function OverviewAnalyticsCharts({
   const monthOptions = useMemo<MonthOption[]>(() => {
     const keys = new Set<string>([currentMonthKey]);
     for (const order of statusFilteredOrders) {
-      const date = parseOrderDate(order.updatedAt ?? order.createdAt);
+      const date = getOrderDate(order);
       if (date) keys.add(getMonthKey(date));
     }
     return Array.from(keys)
@@ -133,7 +141,7 @@ export function OverviewAnalyticsCharts({
   const activeOrDeliveredOrders = useMemo(() => {
     if (selectedMonth === 'ALL') return statusFilteredOrders;
     return statusFilteredOrders.filter((order) => {
-      const date = parseOrderDate(order.updatedAt ?? order.createdAt);
+      const date = getOrderDate(order);
       return date ? getMonthKey(date) === selectedMonth : false;
     });
   }, [statusFilteredOrders, selectedMonth]);
