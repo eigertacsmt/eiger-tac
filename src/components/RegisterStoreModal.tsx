@@ -47,8 +47,11 @@ export function RegisterStoreModal({
   const [autoMinimizeOnScroll, setAutoMinimizeOnScroll] = useState(false);
   const [scrollShiftY, setScrollShiftY] = useState(0);
 
+  // Offset (dx, dy) dari titik tengah viewport (50%, 50%)
+  const [offset, setOffset] = useState({ x: 0, y: 0 });
+  const [isDragging, setIsDragging] = useState(false);
+
   const panelRef = useRef<HTMLDivElement | null>(null);
-  const [pos, setPos] = useState({ x: 16, y: 84 });
   const dragRef = useRef<{
     pointerId: number;
     startX: number;
@@ -60,18 +63,18 @@ export function RegisterStoreModal({
   const lastScrollYRef = useRef(0);
   const scrollIdleTimerRef = useRef<number | null>(null);
 
-  const clampToViewport = (x: number, y: number, panelW?: number, panelH?: number) => {
+  const clampOffset = (x: number, y: number) => {
     const rect = panelRef.current?.getBoundingClientRect();
-    const width = panelW ?? rect?.width ?? Math.min(512, window.innerWidth - 32);
-    const height = panelH ?? rect?.height ?? 420;
+    const width = rect?.width ?? Math.min(512, window.innerWidth - 32);
+    const height = rect?.height ?? 440;
     const margin = 16;
 
-    const maxX = Math.max(margin, window.innerWidth - width - margin);
-    const maxY = Math.max(margin, window.innerHeight - height - margin);
+    const maxX = Math.max(0, (window.innerWidth - width) / 2 - margin);
+    const maxY = Math.max(0, (window.innerHeight - height) / 2 - margin);
 
     return {
-      x: Math.max(margin, Math.min(maxX, x)),
-      y: Math.max(margin, Math.min(maxY, y)),
+      x: Math.max(-maxX, Math.min(maxX, x)),
+      y: Math.max(-maxY, Math.min(maxY, y)),
     };
   };
 
@@ -87,18 +90,8 @@ export function RegisterStoreModal({
     setError('');
     setMinimized(false);
     setScrollShiftY(0);
-
-    const frame = window.requestAnimationFrame(() => {
-      const rect = panelRef.current?.getBoundingClientRect();
-      const width = rect?.width ?? Math.min(512, window.innerWidth - 32);
-      const height = rect?.height ?? 460;
-      const centeredX = (window.innerWidth - width) / 2;
-      const centeredY = (window.innerHeight - height) / 2;
-      setPos(clampToViewport(centeredX, centeredY, width, height));
-    });
-
+    setOffset({ x: 0, y: 0 });
     lastScrollYRef.current = window.scrollY;
-    return () => window.cancelAnimationFrame(frame);
   }, [open, stores]);
 
   useEffect(() => {
@@ -129,7 +122,7 @@ export function RegisterStoreModal({
           setMinimized(true);
         }
 
-        setPos((prev) => clampToViewport(prev.x, prev.y));
+        setOffset((prev) => clampOffset(prev.x, prev.y));
 
         if (scrollIdleTimerRef.current !== null) {
           window.clearTimeout(scrollIdleTimerRef.current);
@@ -141,7 +134,7 @@ export function RegisterStoreModal({
     };
 
     const handleResize = () => {
-      setPos((prev) => clampToViewport(prev.x, prev.y));
+      setOffset((prev) => clampOffset(prev.x, prev.y));
     };
 
     window.addEventListener('scroll', handleScroll, { passive: true, capture: true });
@@ -159,12 +152,13 @@ export function RegisterStoreModal({
   const handlePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if ((e.target as HTMLElement).closest('button')) return;
     e.currentTarget.setPointerCapture(e.pointerId);
+    setIsDragging(true);
     dragRef.current = {
       pointerId: e.pointerId,
       startX: e.clientX,
       startY: e.clientY,
-      originX: pos.x,
-      originY: pos.y,
+      originX: offset.x,
+      originY: offset.y,
     };
   };
 
@@ -173,12 +167,13 @@ export function RegisterStoreModal({
     if (!drag || drag.pointerId !== e.pointerId) return;
     const dx = e.clientX - drag.startX;
     const dy = e.clientY - drag.startY;
-    setPos(clampToViewport(drag.originX + dx, drag.originY + dy));
+    setOffset(clampOffset(drag.originX + dx, drag.originY + dy));
   };
 
   const handlePointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (dragRef.current?.pointerId === e.pointerId) {
       dragRef.current = null;
+      setIsDragging(false);
     }
   };
 
@@ -261,13 +256,15 @@ export function RegisterStoreModal({
     <div
       ref={panelRef}
       style={{
-        left: `${pos.x}px`,
-        top: `${pos.y}px`,
-        transform: `translate3d(0, ${scrollShiftY}px, 0)`,
+        left: '50%',
+        top: '50%',
+        transform: `translate3d(calc(-50% + ${offset.x}px), calc(-50% + ${offset.y + scrollShiftY}px), 0)`,
       }}
       role="dialog"
       aria-label="Register New Store"
-      className="fixed z-50 w-[calc(100vw-2rem)] max-w-lg rounded-2xl border border-slate-200 bg-white shadow-[0_24px_70px_-15px_rgba(15,23,42,0.35)] overflow-hidden transition-transform duration-150 ease-out"
+      className={`fixed z-50 w-[calc(100vw-2rem)] max-w-lg rounded-2xl border border-slate-200 bg-white shadow-[0_24px_70px_-15px_rgba(15,23,42,0.35)] overflow-hidden ${
+        isDragging ? 'transition-none' : 'transition-transform duration-150 ease-out'
+      }`}
     >
       {/* Drag Handle Header */}
       <div
