@@ -8,11 +8,17 @@ import {
   type Unsubscribe,
 } from 'firebase/database';
 import { rtdb } from '../firebase';
-import type { InventoryItem, StockOrder, StoreBranch } from '../types';
+import type {
+  InventoryItem,
+  StockOrder,
+  StoreBranch,
+  WarehouseSettings,
+} from '../types';
 
 const INVENTORY_PATH = 'inventory';
 const ORDERS_PATH = 'orders';
 const STORES_PATH = 'stores';
+const SETTINGS_PATH = 'settings/warehouse';
 
 function sanitizeKey(raw: string): string {
   return raw.replace(/[.#$[\]/]/g, '_');
@@ -98,6 +104,26 @@ export function subscribeStores(
       onError?.(err);
     }
   );
+}
+
+export function subscribeSettings(
+  onData: (settings: Partial<WarehouseSettings> | null) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  return onValue(
+    ref(rtdb, SETTINGS_PATH),
+    (snapshot) => {
+      onData((snapshot.val() as Partial<WarehouseSettings> | null) ?? null);
+    },
+    (err) => {
+      console.error('[RTDB] settings listener error:', err);
+      onError?.(err);
+    }
+  );
+}
+
+export async function saveSettingsToCloud(settings: WarehouseSettings): Promise<void> {
+  await set(ref(rtdb, SETTINGS_PATH), stripUndefined(settings as unknown as Record<string, unknown>));
 }
 
 export async function saveInventoryItemToCloud(item: InventoryItem): Promise<void> {
