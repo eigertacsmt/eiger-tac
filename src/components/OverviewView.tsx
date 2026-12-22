@@ -161,7 +161,6 @@ export function OverviewView({ onNavigate, onSelectOrder }: OverviewViewProps) {
         stores={stores}
         initialCategoryLimit={8}
         initialStoreLimit={10}
-        initialItemLimit={10}
       />
 
       {/* Primary Operational Split */}
