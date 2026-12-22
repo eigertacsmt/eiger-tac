@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { BarChart3, Store, PackageSearch } from 'lucide-react';
+import { PieChart, Store } from 'lucide-react';
 import { InventoryItem, OrderStatus, RequestType, StockOrder, StoreBranch } from '../types';
 
 interface OverviewAnalyticsChartsProps {
@@ -8,7 +8,6 @@ interface OverviewAnalyticsChartsProps {
   stores: StoreBranch[];
   initialCategoryLimit?: number;
   initialStoreLimit?: number;
-  initialItemLimit?: number;
 }
 
 interface StoreOutflowRow {
@@ -18,13 +17,6 @@ interface StoreOutflowRow {
   orders: number;
 }
 
-interface StoreRequestedItemRow {
-  sku: string;
-  name: string;
-  category: string;
-  qty: number;
-}
-
 const ACTIVE_OR_DELIVERED_STATUSES = new Set<OrderStatus>([
   'Pending',
   'Checking',
@@ -32,20 +24,29 @@ const ACTIVE_OR_DELIVERED_STATUSES = new Set<OrderStatus>([
   'Delivered',
 ]);
 
+const PIE_COLORS = [
+  '#1d4ed8', // blue-700
+  '#059669', // emerald-600
+  '#d97706', // amber-600
+  '#e11d48', // rose-600
+  '#7c3aed', // violet-600
+  '#0891b2', // cyan-600
+  '#4f46e5', // indigo-600
+  '#475569', // slate-600
+];
+
 export function OverviewAnalyticsCharts({
   orders,
   inventory,
   stores,
   initialCategoryLimit = 8,
   initialStoreLimit = 10,
-  initialItemLimit = 10,
 }: OverviewAnalyticsChartsProps) {
   const [typeFilter, setTypeFilter] = useState<'ALL' | RequestType>('ALL');
   const [selectedStoreId, setSelectedStoreId] = useState<string>('');
   const [storeQuery, setStoreQuery] = useState('');
   const [showAllCategories, setShowAllCategories] = useState(false);
   const [showAllStores, setShowAllStores] = useState(false);
-  const [showAllItems, setShowAllItems] = useState(false);
 
   const skuCategoryMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -108,49 +109,41 @@ export function OverviewAnalyticsCharts({
     return storeOutflow.filter((st) => st.label.toLowerCase().includes(q));
   }, [storeOutflow, storeQuery]);
 
-  const resolvedStoreId =
-    selectedStoreId && storeOutflow.some((st) => st.storeId === selectedStoreId)
-      ? selectedStoreId
-      : filteredStores[0]?.storeId || storeOutflow[0]?.storeId || '';
-
-  const storeRequestedItems = useMemo(() => {
-    if (!resolvedStoreId) return [];
-    const itemMap = new Map<string, StoreRequestedItemRow>();
-
-    for (const order of activeOrDeliveredOrders) {
-      if (order.storeId !== resolvedStoreId) continue;
-      for (const line of order.items) {
-        const existing = itemMap.get(line.sku);
-        if (existing) {
-          existing.qty += line.qty;
-        } else {
-          itemMap.set(line.sku, {
-            sku: line.sku,
-            name: line.name,
-            category: skuCategoryMap.get(line.sku) || 'Uncategorized',
-            qty: line.qty,
-          });
-        }
-      }
-    }
-
-    return Array.from(itemMap.values()).sort((a, b) => b.qty - a.qty);
-  }, [activeOrDeliveredOrders, resolvedStoreId, skuCategoryMap]);
-
   const visibleCategories = showAllCategories
     ? categoryOutflow
     : categoryOutflow.slice(0, initialCategoryLimit);
   const visibleStores = showAllStores
     ? filteredStores
     : filteredStores.slice(0, initialStoreLimit);
-  const visibleItems = showAllItems
-    ? storeRequestedItems
-    : storeRequestedItems.slice(0, initialItemLimit);
 
   const totalOutflowUnits = categoryOutflow.reduce((sum, row) => sum + row.qty, 0);
-  const maxCategoryQty = Math.max(1, ...visibleCategories.map((row) => row.qty));
   const maxStoreQty = Math.max(1, ...visibleStores.map((row) => row.qty));
-  const maxItemQty = Math.max(1, ...visibleItems.map((row) => row.qty));
+
+  const pieSlices = useMemo(() => {
+    if (totalOutflowUnits <= 0 || visibleCategories.length === 0) return [];
+    let cumulative = 0;
+    return visibleCategories.map((row, index) => {
+      const start = cumulative;
+      const pct = (row.qty / totalOutflowUnits) * 100;
+      cumulative += pct;
+      return {
+        ...row,
+        color: PIE_COLORS[index % PIE_COLORS.length],
+        pct: Math.round(pct),
+        start,
+        end: cumulative,
+      };
+    });
+  }, [visibleCategories, totalOutflowUnits]);
+
+  const pieBackground = useMemo(() => {
+    if (pieSlices.length === 0) return '#e2e8f0';
+    if (pieSlices.length === 1) return pieSlices[0].color;
+    const stops = pieSlices.map(
+      (slice) => `${slice.color} ${slice.start.toFixed(2)}% ${slice.end.toFixed(2)}%`
+    );
+    return `conic-gradient(${stops.join(', ')})`;
+  }, [pieSlices]);
 
   return (
     <section className="space-y-4">
@@ -173,7 +166,6 @@ export function OverviewAnalyticsCharts({
                 setTypeFilter(type);
                 setShowAllCategories(false);
                 setShowAllStores(false);
-                setShowAllItems(false);
               }}
               className={`px-3 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
                 typeFilter === type
@@ -188,11 +180,11 @@ export function OverviewAnalyticsCharts({
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-        {/* Diagram 1: Barang keluar per kategori */}
-        <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
+        {/* Diagram 1: Barang keluar per kategori (diagram bulat / donut) */}
+        <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <BarChart3 className="w-4 h-4 text-blue-700" />
+              <PieChart className="w-4 h-4 text-blue-700" />
               <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-600">
                 Barang Keluar per Kategori
               </h3>
@@ -202,35 +194,47 @@ export function OverviewAnalyticsCharts({
             </span>
           </div>
 
-          {visibleCategories.length === 0 ? (
+          {pieSlices.length === 0 ? (
             <p className="text-xs text-slate-400 py-8 text-center">
               Belum ada data barang keluar pada order aktif/terkirim.
             </p>
           ) : (
             <>
-              <div className="space-y-2.5">
-                {visibleCategories.map((row) => {
-                  const pct =
-                    totalOutflowUnits > 0
-                      ? Math.round((row.qty / totalOutflowUnits) * 100)
-                      : 0;
-                  return (
-                    <div key={row.category} className="space-y-1">
-                      <div className="flex items-center justify-between text-xs gap-2">
-                        <span className="font-medium text-slate-800 truncate">{row.category}</span>
-                        <span className="font-mono tabular-nums text-slate-600 shrink-0">
-                          {row.qty} pcs ({pct}%)
+              <div className="flex flex-col sm:flex-row items-center gap-6 py-1">
+                <div
+                  className="relative w-36 h-36 rounded-full shrink-0 flex items-center justify-center"
+                  style={{ background: pieBackground }}
+                  aria-label="Diagram bulat barang keluar per kategori"
+                >
+                  <div className="w-20 h-20 rounded-full bg-white flex flex-col items-center justify-center border border-slate-100">
+                    <span className="text-sm font-semibold font-mono tabular-nums text-slate-900">
+                      {totalOutflowUnits}
+                    </span>
+                    <span className="text-[10px] text-slate-400">pcs</span>
+                  </div>
+                </div>
+
+                <ul className="w-full space-y-2 min-w-0">
+                  {pieSlices.map((slice) => (
+                    <li
+                      key={slice.category}
+                      className="flex items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: slice.color }}
+                        />
+                        <span className="font-medium text-slate-800 truncate">
+                          {slice.category}
                         </span>
                       </div>
-                      <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
-                        <div
-                          className="h-full bg-blue-700 rounded-full transition-all"
-                          style={{ width: `${(row.qty / maxCategoryQty) * 100}%` }}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
+                      <span className="font-mono tabular-nums text-slate-600 shrink-0">
+                        {slice.qty} pcs ({slice.pct}%)
+                      </span>
+                    </li>
+                  ))}
+                </ul>
               </div>
 
               {categoryOutflow.length > initialCategoryLimit && (
@@ -257,7 +261,9 @@ export function OverviewAnalyticsCharts({
                 Permintaan per Site Store
               </h3>
             </div>
-            <span className="text-xs text-slate-400">Klik store untuk detail</span>
+            <span className="text-xs text-slate-400">
+              {storeOutflow.length} store
+            </span>
           </div>
 
           {storeOutflow.length > 0 && (
@@ -282,15 +288,12 @@ export function OverviewAnalyticsCharts({
             <>
               <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1">
                 {visibleStores.map((st) => {
-                  const isSelected = st.storeId === resolvedStoreId;
+                  const isSelected = st.storeId === selectedStoreId;
                   return (
                     <button
                       key={st.storeId}
                       type="button"
-                      onClick={() => {
-                        setSelectedStoreId(st.storeId);
-                        setShowAllItems(false);
-                      }}
+                      onClick={() => setSelectedStoreId(st.storeId)}
                       className={`w-full text-left p-2 rounded-md border transition-colors cursor-pointer ${
                         isSelected
                           ? 'bg-blue-50/80 border-blue-200'
@@ -329,79 +332,6 @@ export function OverviewAnalyticsCharts({
           )}
         </div>
       </div>
-
-      {/* Breakdown barang yang diminta site store terpilih */}
-      {resolvedStoreId && (
-        <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <PackageSearch className="w-4 h-4 text-amber-700" />
-              <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-600">
-                Rincian Barang Diminta Site Store
-              </h3>
-            </div>
-            <select
-              value={resolvedStoreId}
-              onChange={(e) => {
-                setSelectedStoreId(e.target.value);
-                setShowAllItems(false);
-              }}
-              aria-label="Pilih site store untuk rincian barang"
-              className="px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
-            >
-              {storeOutflow.map((st) => (
-                <option key={st.storeId} value={st.storeId}>
-                  {st.label}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {visibleItems.length === 0 ? (
-            <p className="text-xs text-slate-400 py-4 text-center">
-              Tidak ada rincian barang pada filter ini.
-            </p>
-          ) : (
-            <>
-              <div className="space-y-2">
-                {visibleItems.map((item) => (
-                  <div key={item.sku} className="space-y-1">
-                    <div className="flex items-center justify-between text-xs gap-2">
-                      <div className="min-w-0">
-                        <span className="font-medium text-slate-900">{item.name}</span>
-                        <span className="text-slate-400 font-mono ml-2">
-                          {item.sku} · {item.category}
-                        </span>
-                      </div>
-                      <span className="font-mono tabular-nums text-slate-700 shrink-0">
-                        {item.qty} pcs
-                      </span>
-                    </div>
-                    <div className="h-1.5 bg-slate-100 rounded-full overflow-hidden">
-                      <div
-                        className="h-full bg-amber-600 rounded-full transition-all"
-                        style={{ width: `${(item.qty / maxItemQty) * 100}%` }}
-                      />
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              {storeRequestedItems.length > initialItemLimit && (
-                <button
-                  type="button"
-                  onClick={() => setShowAllItems((prev) => !prev)}
-                  className="text-xs font-medium text-blue-700 hover:underline cursor-pointer"
-                >
-                  {showAllItems
-                    ? 'Tampilkan ringkas'
-                    : `Lihat semua (${storeRequestedItems.length} item)`}
-                </button>
-              )}
-            </>
-          )}
-        </div>
-      )}
     </section>
   );
 }
