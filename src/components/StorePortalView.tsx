@@ -478,15 +478,18 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
             setRecentOrder(null);
           }}
         />
-        <SiteCodeBubble
-          open={!siteBubbleDismissed}
-          message="Silahkan isi kode site terlebih dahulu"
-          onAction={() => {
-            setSiteBubbleDismissed(true);
-            setRegisterStoreOpen(true);
-          }}
-          onClose={() => setSiteBubbleDismissed(true)}
-        />
+        {tab === 'order' && (
+          <SiteCodeBubble
+            placement="floating"
+            open={!siteBubbleDismissed}
+            message="Silahkan isi kode site terlebih dahulu"
+            onAction={() => {
+              setSiteBubbleDismissed(true);
+              setRegisterStoreOpen(true);
+            }}
+            onClose={() => setSiteBubbleDismissed(true)}
+          />
+        )}
       </div>
     );
   }
@@ -503,18 +506,32 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
             Ordering Store
           </label>
           <div className="flex flex-wrap items-center gap-2">
-            <StoreSearchSelect
-              id="portal-store-select"
-              stores={stores}
-              selectedStore={selectedStore}
-              onSelect={(storeId) => {
-                setActiveStoreId(storeId);
-                setSiteBubbleDismissed(false);
-                setTrackPage(1);
-                setCart({});
-                setRecentOrder(null);
-              }}
-            />
+            <div className="relative">
+              <StoreSearchSelect
+                id="portal-store-select"
+                stores={stores}
+                selectedStore={selectedStore}
+                onSelect={(storeId) => {
+                  setActiveStoreId(storeId);
+                  setSiteBubbleDismissed(false);
+                  setTrackPage(1);
+                  setCart({});
+                  setRecentOrder(null);
+                }}
+              />
+              {tab === 'order' && (
+                <SiteCodeBubble
+                  placement="anchored"
+                  open={isSiteCodeMissing && !siteBubbleDismissed}
+                  message="Silahkan isi kode site terlebih dahulu"
+                  onAction={() => {
+                    setSiteBubbleDismissed(true);
+                    setRegisterStoreOpen(true);
+                  }}
+                  onClose={() => setSiteBubbleDismissed(true)}
+                />
+              )}
+            </div>
             <button
               type="button"
               onClick={() => setRegisterStoreOpen(true)}
@@ -1643,17 +1660,6 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
 
       {/* Indonesian Portal Usage Guide Modal */}
       <PortalGuideModal open={guideOpen} onClose={() => setGuideOpen(false)} />
-
-      {/* Persistent floating bubble until user clicks Tutup */}
-      <SiteCodeBubble
-        open={isSiteCodeMissing && !siteBubbleDismissed}
-        message="Silahkan isi kode site terlebih dahulu"
-        onAction={() => {
-          setSiteBubbleDismissed(true);
-          setRegisterStoreOpen(true);
-        }}
-        onClose={() => setSiteBubbleDismissed(true)}
-      />
     </div>
   );
 }
