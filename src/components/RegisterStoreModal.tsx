@@ -182,12 +182,12 @@ export function RegisterStoreModal({
       ref={panelRef}
       style={{
         left: '50%',
-        top: '50%',
-        transform: `translate3d(calc(-50% + 48px), calc(-50% - 140px + ${scrollShiftY}px), 0)`,
+        top: '76px',
+        transform: `translate3d(calc(-50% + 48px), ${scrollShiftY}px, 0)`,
       }}
       role="dialog"
       aria-label="Register New Store"
-      className="fixed z-50 w-[calc(100vw-2rem)] max-w-lg max-h-[calc(100vh-4rem)] rounded-2xl border border-slate-200 bg-white shadow-[0_24px_70px_-15px_rgba(15,23,42,0.35)] overflow-hidden transition-transform duration-150 ease-out"
+      className="fixed z-50 w-[calc(100vw-2rem)] max-w-lg max-h-[calc(100vh-6rem)] rounded-2xl border border-slate-200 bg-white shadow-[0_24px_70px_-15px_rgba(15,23,42,0.35)] overflow-hidden transition-transform duration-150 ease-out"
     >
       <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50/90 flex items-start justify-between gap-3 select-none">
         <div className="flex items-start gap-3">
@@ -199,7 +199,7 @@ export function RegisterStoreModal({
               Register New Store
             </h2>
             <p className="text-[11px] text-slate-500 mt-0.5">
-              Mengikuti saat scroll & tetap di tengah.
+              Mengikuti saat scroll & tetap di atas.
             </p>
           </div>
         </div>
