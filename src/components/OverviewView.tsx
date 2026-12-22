@@ -10,6 +10,7 @@ import {
   getStockStatus,
 } from '../utils/format';
 import { DeclineOrderModal } from './DeclineOrderModal';
+import { OverviewAnalyticsCharts } from './OverviewAnalyticsCharts';
 
 interface OverviewViewProps {
   onNavigate: (section: NavSection) => void;
@@ -152,6 +153,16 @@ export function OverviewView({ onNavigate, onSelectOrder }: OverviewViewProps) {
           ))}
         </div>
       </section>
+
+      {/* Stock Outflow & Store Demand Charts */}
+      <OverviewAnalyticsCharts
+        orders={orders}
+        inventory={inventory}
+        stores={stores}
+        initialCategoryLimit={8}
+        initialStoreLimit={10}
+        initialItemLimit={10}
+      />
 
       {/* Primary Operational Split */}
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-6 items-start">
