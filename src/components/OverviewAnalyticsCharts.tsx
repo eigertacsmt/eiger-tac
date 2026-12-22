@@ -24,6 +24,11 @@ interface StoreOutflowRow {
   categories: CategoryBreakdownRow[];
 }
 
+interface MonthOption {
+  key: string; // YYYY-MM
+  label: string;
+}
+
 const ACTIVE_OR_DELIVERED_STATUSES = new Set<OrderStatus>([
   'Pending',
   'Checking',
@@ -42,6 +47,43 @@ const PIE_COLORS = [
   '#475569', // slate-600
 ];
 
+function parseOrderDate(value: unknown): Date | null {
+  if (!value) return null;
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? null : value;
+  }
+  if (typeof value === 'number') {
+    const d = new Date(value);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  if (typeof value === 'string') {
+    const d = new Date(value);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  if (typeof value === 'object' && 'toDate' in value && typeof (value as { toDate: () => unknown }).toDate === 'function') {
+    const d = (value as { toDate: () => Date }).toDate();
+    return d instanceof Date && !Number.isNaN(d.getTime()) ? d : null;
+  }
+  return null;
+}
+
+function getMonthKey(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  return `${year}-${month}`;
+}
+
+function formatMonthLabel(monthKey: string): string {
+  const [yearStr, monthStr] = monthKey.split('-');
+  const year = Number(yearStr);
+  const monthIndex = Number(monthStr) - 1;
+  if (!year || monthIndex < 0 || monthIndex > 11) return monthKey;
+  return new Intl.DateTimeFormat('id-ID', {
+    month: 'long',
+    year: 'numeric',
+  }).format(new Date(year, monthIndex, 1));
+}
+
 export function OverviewAnalyticsCharts({
   orders,
   inventory,
@@ -49,7 +91,10 @@ export function OverviewAnalyticsCharts({
   initialCategoryLimit = 8,
   initialStoreLimit = 10,
 }: OverviewAnalyticsChartsProps) {
+  const currentMonthKey = useMemo(() => getMonthKey(new Date()), []);
+
   const [typeFilter, setTypeFilter] = useState<'ALL' | RequestType>('ALL');
+  const [selectedMonth, setSelectedMonth] = useState<string>(currentMonthKey);
   const [selectedStoreId, setSelectedStoreId] = useState<string>('');
   const [storeQuery, setStoreQuery] = useState('');
   const [showAllCategories, setShowAllCategories] = useState(false);
@@ -63,13 +108,35 @@ export function OverviewAnalyticsCharts({
     return map;
   }, [inventory]);
 
-  const activeOrDeliveredOrders = useMemo(() => {
+  const statusFilteredOrders = useMemo(() => {
     return orders.filter((order) => {
       if (!ACTIVE_OR_DELIVERED_STATUSES.has(order.status)) return false;
       if (typeFilter === 'ALL') return true;
       return (order.requestType || 'EA') === typeFilter;
     });
   }, [orders, typeFilter]);
+
+  const monthOptions = useMemo<MonthOption[]>(() => {
+    const keys = new Set<string>([currentMonthKey]);
+    for (const order of statusFilteredOrders) {
+      const date = parseOrderDate(order.updatedAt ?? order.createdAt);
+      if (date) keys.add(getMonthKey(date));
+    }
+    return Array.from(keys)
+      .sort((a, b) => b.localeCompare(a))
+      .map((key) => ({
+        key,
+        label: key === currentMonthKey ? `${formatMonthLabel(key)} (bulan ini)` : formatMonthLabel(key),
+      }));
+  }, [statusFilteredOrders, currentMonthKey]);
+
+  const activeOrDeliveredOrders = useMemo(() => {
+    if (selectedMonth === 'ALL') return statusFilteredOrders;
+    return statusFilteredOrders.filter((order) => {
+      const date = parseOrderDate(order.updatedAt ?? order.createdAt);
+      return date ? getMonthKey(date) === selectedMonth : false;
+    });
+  }, [statusFilteredOrders, selectedMonth]);
 
   const categoryOutflow = useMemo(() => {
     const totals = new Map<string, number>();
@@ -203,6 +270,13 @@ export function OverviewAnalyticsCharts({
     [storeOutflow, selectedStoreId]
   );
 
+  const monthSuffix =
+    selectedMonth === 'ALL'
+      ? 'Semua Bulan'
+      : selectedMonth === currentMonthKey
+        ? 'Bulan Ini'
+        : formatMonthLabel(selectedMonth);
+
   return (
     <section className="space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -211,29 +285,50 @@ export function OverviewAnalyticsCharts({
             Stock Outflow & Store Demand
           </h2>
           <p className="text-xs text-slate-500">
-            Hanya dari order aktif & terkirim (Pending, Checking, Manager Approval, Delivered)
+            Hanya dari order aktif & terkirim (Pending, Checking, Manager Approval, Delivered) · {monthSuffix}
           </p>
         </div>
 
-        <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg self-start sm:self-auto">
-          {(['ALL', 'EA', 'RETUR'] as const).map((type) => (
-            <button
-              key={type}
-              type="button"
-              onClick={() => {
-                setTypeFilter(type);
-                setShowAllCategories(false);
-                setShowAllStores(false);
-              }}
-              className={`px-3 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
-                typeFilter === type
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              {type === 'ALL' ? 'All' : type}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <select
+            value={selectedMonth}
+            onChange={(e) => {
+              setSelectedMonth(e.target.value);
+              setSelectedStoreId('');
+              setShowAllCategories(false);
+              setShowAllStores(false);
+            }}
+            aria-label="Pilih bulan diagram"
+            className="px-2.5 py-1.5 text-xs font-medium bg-white border border-slate-300 rounded-lg text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-600 cursor-pointer"
+          >
+            {monthOptions.map((opt) => (
+              <option key={opt.key} value={opt.key}>
+                {opt.label}
+              </option>
+            ))}
+            <option value="ALL">Semua bulan</option>
+          </select>
+
+          <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+            {(['ALL', 'EA', 'RETUR'] as const).map((type) => (
+              <button
+                key={type}
+                type="button"
+                onClick={() => {
+                  setTypeFilter(type);
+                  setShowAllCategories(false);
+                  setShowAllStores(false);
+                }}
+                className={`px-3 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                  typeFilter === type
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {type === 'ALL' ? 'All' : type}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -244,7 +339,7 @@ export function OverviewAnalyticsCharts({
             <div className="flex items-center gap-2">
               <PieChart className="w-4 h-4 text-blue-700" />
               <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-600">
-                Barang Keluar per Kategori
+                Barang Keluar per Kategori · {monthSuffix}
               </h3>
             </div>
             <span className="text-xs font-mono tabular-nums text-slate-500">
@@ -254,7 +349,7 @@ export function OverviewAnalyticsCharts({
 
           {pieSlices.length === 0 ? (
             <p className="text-xs text-slate-400 py-8 text-center">
-              Belum ada data barang keluar pada order aktif/terkirim.
+              Belum ada data barang keluar pada {monthSuffix.toLowerCase()}.
             </p>
           ) : (
             <>
@@ -316,7 +411,7 @@ export function OverviewAnalyticsCharts({
             <div className="flex items-center gap-2">
               <Store className="w-4 h-4 text-emerald-700" />
               <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-600">
-                Permintaan per Site Store
+                Permintaan per Site Store · {monthSuffix}
               </h3>
             </div>
             <span className="text-xs text-slate-400">
@@ -340,7 +435,7 @@ export function OverviewAnalyticsCharts({
 
           {visibleStores.length === 0 ? (
             <p className="text-xs text-slate-400 py-8 text-center">
-              Belum ada permintaan store pada order aktif/terkirim.
+              Belum ada permintaan store pada {monthSuffix.toLowerCase()}.
             </p>
           ) : (
             <>
