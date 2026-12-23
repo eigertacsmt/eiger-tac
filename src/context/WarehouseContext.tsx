@@ -56,6 +56,8 @@ import { showNewOrderNotification } from '../utils/desktopNotifications';
 
 const STORAGE_KEY = 'stockledger_state_v1';
 const CHANNEL_NAME = 'stockledger_realtime_sync';
+const NOTIFIED_ORDERS_KEY = 'eigertac_notified_order_ids_v1';
+const MAX_NOTIFIED_IDS = 300;
 
 interface PersistedState {
   inventory: InventoryItem[];
@@ -72,6 +74,32 @@ interface PersistedState {
 
 function makeId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function loadNotifiedOrderIds(): Set<string> {
+  try {
+    const raw = sessionStorage.getItem(NOTIFIED_ORDERS_KEY);
+    if (!raw) return new Set();
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? new Set(arr.filter((x): x is string => typeof x === 'string')) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+function persistNotifiedOrderIds(set: Set<string>): void {
+  try {
+    const trimmed = Array.from(set).slice(-MAX_NOTIFIED_IDS);
+    sessionStorage.setItem(NOTIFIED_ORDERS_KEY, JSON.stringify(trimmed));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function ordersFingerprint(orders: StockOrder[]): string {
+  return orders
+    .map((o) => `${o.id}:${o.status}:${o.updatedAt || ''}:${o.totalUnits}`)
+    .join('|');
 }
 
 function buildInitialState(): PersistedState {
@@ -277,9 +305,11 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<PersistedState>(loadPersistedState);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const channelRef = useRef<BroadcastChannel | null>(null);
-  const isRemoteUpdateRef = useRef(false);
+  const tabIdRef = useRef<string>(makeId('tab'));
+  const pendingRemoteSyncRef = useRef(0);
   const hasSeededCloudRef = useRef(false);
-  const seenOrderIdsRef = useRef<Set<string> | null>(null);
+  const initializedOrdersRef = useRef(false);
+  const notifiedOrderIdsRef = useRef<Set<string>>(loadNotifiedOrderIds());
 
   const notify = useCallback(
     (title: string, description?: string, tone: ToastMessage['tone'] = 'info') => {
@@ -296,15 +326,26 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
+  // Deduplicated new-order desktop alert across tabs & reloads
   useEffect(() => {
-    if (seenOrderIdsRef.current === null) {
-      seenOrderIdsRef.current = new Set(state.orders.map((o) => o.id));
+    if (!initializedOrdersRef.current) {
+      initializedOrdersRef.current = true;
+      let changed = false;
+      for (const o of state.orders) {
+        if (!notifiedOrderIdsRef.current.has(o.id)) {
+          notifiedOrderIdsRef.current.add(o.id);
+          changed = true;
+        }
+      }
+      if (changed) persistNotifiedOrderIds(notifiedOrderIdsRef.current);
       return;
     }
 
+    let changed = false;
     for (const order of state.orders) {
-      if (!seenOrderIdsRef.current.has(order.id)) {
-        seenOrderIdsRef.current.add(order.id);
+      if (!notifiedOrderIdsRef.current.has(order.id)) {
+        notifiedOrderIdsRef.current.add(order.id);
+        changed = true;
         const storeName =
           state.stores.find((s) => s.id === order.storeId)?.name ||
           order.storeName ||
@@ -318,6 +359,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
         });
       }
     }
+    if (changed) persistNotifiedOrderIds(notifiedOrderIdsRef.current);
   }, [state.orders, state.stores]);
 
   // Real-time RTDB listeners for inventory, orders, stores & settings across devices
@@ -326,7 +368,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
       (remoteInventory) => {
         if (remoteInventory.length > 0) {
           hasSeededCloudRef.current = true;
-          isRemoteUpdateRef.current = true;
+          pendingRemoteSyncRef.current += 1;
           setState((prev) => ({
             ...prev,
             inventory: remoteInventory,
@@ -346,7 +388,6 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
     );
 
     const unsubOrders = subscribeOrders((remoteOrders) => {
-      isRemoteUpdateRef.current = true;
       setState((prev) => {
         const localById = new Map(prev.orders.map((o) => [o.id, o]));
         const merged = remoteOrders.map((remote) => {
@@ -361,6 +402,11 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
           return normalizedRemote;
         });
 
+        if (ordersFingerprint(prev.orders) === ordersFingerprint(merged)) {
+          return prev;
+        }
+
+        pendingRemoteSyncRef.current += 1;
         return {
           ...prev,
           orders: merged,
@@ -371,7 +417,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
 
     const unsubStores = subscribeStores(
       (remoteStores) => {
-        isRemoteUpdateRef.current = true;
+        pendingRemoteSyncRef.current += 1;
         setState((prev) => ({
           ...prev,
           stores: remoteStores,
@@ -392,7 +438,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
     const unsubSettings = subscribeSettings(
       (remoteSettings) => {
         if (!remoteSettings) return;
-        isRemoteUpdateRef.current = true;
+        pendingRemoteSyncRef.current += 1;
         setState((prev) => {
           const nextSettings: WarehouseSettings = {
             ...prev.settings,
@@ -429,8 +475,8 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
 
   // Persist to localStorage & broadcast to sibling tabs for real-time sync
   useEffect(() => {
-    if (isRemoteUpdateRef.current) {
-      isRemoteUpdateRef.current = false;
+    if (pendingRemoteSyncRef.current > 0) {
+      pendingRemoteSyncRef.current -= 1;
       return;
     }
     try {
@@ -447,6 +493,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
       localStorage.setItem(STORAGE_KEY, serialized);
       channelRef.current?.postMessage({
         type: 'SYNC',
+        senderTabId: tabIdRef.current,
         payload: persistPayload,
       });
     } catch {
@@ -461,9 +508,13 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
       bc = new BroadcastChannel(CHANNEL_NAME);
       channelRef.current = bc;
       bc.onmessage = (event) => {
-        if (event.data?.type === 'SYNC' && event.data.payload) {
+        if (
+          event.data?.type === 'SYNC' &&
+          event.data.senderTabId !== tabIdRef.current &&
+          event.data.payload
+        ) {
           const incoming = event.data.payload as PersistedState;
-          isRemoteUpdateRef.current = true;
+          pendingRemoteSyncRef.current += 1;
           setState((prev) => ({
             ...incoming,
             activeStoreId: prev.activeStoreId,
@@ -476,7 +527,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
       if (e.key === STORAGE_KEY && e.newValue) {
         try {
           const parsed = JSON.parse(e.newValue) as PersistedState;
-          isRemoteUpdateRef.current = true;
+          pendingRemoteSyncRef.current += 1;
           setState((prev) => ({
             ...parsed,
             activeStoreId: prev.activeStoreId,
@@ -623,6 +674,9 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
           },
         ],
       };
+
+      notifiedOrderIdsRef.current.add(newOrder.id);
+      persistNotifiedOrderIds(notifiedOrderIdsRef.current);
 
       const changedInventory: InventoryItem[] = [];
 
