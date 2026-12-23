@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Bell, Search, Trash2 } from 'lucide-react';
+import { Bell, Search, Trash2, Volume2 } from 'lucide-react';
 import { EvidenceStatus, ORDER_FLOW, OrderStatus, RequestType, StockOrder } from '../types';
 import { useWarehouse } from '../context/WarehouseContext';
 import {
   clearUnreadOrdersCount,
   getUnreadOrdersCount,
+  isOrderSoundLoud,
+  playOrderAlertSound,
   requestOrderNotificationPermission,
+  setOrderSoundLoud,
   subscribeUnreadOrdersCount,
   syncDocumentTitleUnread,
 } from '../utils/desktopNotifications';
@@ -74,6 +77,7 @@ export function OrdersView({ onSelectOrder }: OrdersViewProps) {
   const [erasingOrder, setErasingOrder] = useState<StockOrder | null>(null);
   const [erasingAll, setErasingAll] = useState(false);
   const [unreadCount, setUnreadCount] = useState<number>(() => getUnreadOrdersCount());
+  const [soundLoud, setSoundLoud] = useState<boolean>(() => isOrderSoundLoud());
 
   useEffect(() => {
     syncDocumentTitleUnread(unreadCount);
@@ -251,6 +255,29 @@ export function OrdersView({ onSelectOrder }: OrdersViewProps) {
             }}
             ariaLabel="Filter orders by date"
           />
+
+          <button
+            type="button"
+            onClick={() => {
+              const next = !soundLoud;
+              setSoundLoud(next);
+              setOrderSoundLoud(next);
+              playOrderAlertSound({ loud: next });
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            title="Ubah volume alarm order baru"
+          >
+            <Volume2 className="w-3.5 h-3.5" />
+            Suara: {soundLoud ? 'Keras' : 'Normal'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => playOrderAlertSound({ loud: soundLoud })}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            Test Suara
+          </button>
 
           <button
             type="button"
