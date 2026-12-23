@@ -52,6 +52,7 @@ import {
   syncStoresBatchToCloud,
   saveSettingsToCloud,
 } from '../utils/firestoreSync';
+import { showNewOrderNotification } from '../utils/desktopNotifications';
 
 const STORAGE_KEY = 'stockledger_state_v1';
 const CHANNEL_NAME = 'stockledger_realtime_sync';
@@ -278,6 +279,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
   const channelRef = useRef<BroadcastChannel | null>(null);
   const isRemoteUpdateRef = useRef(false);
   const hasSeededCloudRef = useRef(false);
+  const seenOrderIdsRef = useRef<Set<string> | null>(null);
 
   const notify = useCallback(
     (title: string, description?: string, tone: ToastMessage['tone'] = 'info') => {
@@ -293,6 +295,30 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
+
+  useEffect(() => {
+    if (seenOrderIdsRef.current === null) {
+      seenOrderIdsRef.current = new Set(state.orders.map((o) => o.id));
+      return;
+    }
+
+    for (const order of state.orders) {
+      if (!seenOrderIdsRef.current.has(order.id)) {
+        seenOrderIdsRef.current.add(order.id);
+        const storeName =
+          state.stores.find((s) => s.id === order.storeId)?.name ||
+          order.storeName ||
+          order.storeId;
+
+        showNewOrderNotification({
+          orderNumber: order.orderNumber,
+          storeName,
+          requestType: order.requestType,
+          totalUnits: order.totalUnits,
+        });
+      }
+    }
+  }, [state.orders, state.stores]);
 
   // Real-time RTDB listeners for inventory, orders, stores & settings across devices
   useEffect(() => {
