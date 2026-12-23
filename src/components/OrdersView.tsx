@@ -1,8 +1,14 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Bell, Search, Trash2 } from 'lucide-react';
 import { EvidenceStatus, ORDER_FLOW, OrderStatus, RequestType, StockOrder } from '../types';
 import { useWarehouse } from '../context/WarehouseContext';
-import { requestOrderNotificationPermission } from '../utils/desktopNotifications';
+import {
+  clearUnreadOrdersCount,
+  getUnreadOrdersCount,
+  requestOrderNotificationPermission,
+  subscribeUnreadOrdersCount,
+  syncDocumentTitleUnread,
+} from '../utils/desktopNotifications';
 import {
   formatCurrency,
   formatTimestamp,
@@ -67,6 +73,20 @@ export function OrdersView({ onSelectOrder }: OrdersViewProps) {
   const [decliningOrder, setDecliningOrder] = useState<StockOrder | null>(null);
   const [erasingOrder, setErasingOrder] = useState<StockOrder | null>(null);
   const [erasingAll, setErasingAll] = useState(false);
+  const [unreadCount, setUnreadCount] = useState<number>(() => getUnreadOrdersCount());
+
+  useEffect(() => {
+    syncDocumentTitleUnread(unreadCount);
+    return subscribeUnreadOrdersCount((next) => {
+      setUnreadCount(next);
+    });
+  }, [unreadCount]);
+
+  const handleOpenOrder = (orderId: string) => {
+    clearUnreadOrdersCount();
+    setUnreadCount(0);
+    onSelectOrder(orderId);
+  };
 
   const anyOrderHasDeductedStock = useMemo(
     () =>
@@ -235,6 +255,8 @@ export function OrdersView({ onSelectOrder }: OrdersViewProps) {
           <button
             type="button"
             onClick={async () => {
+              clearUnreadOrdersCount();
+              setUnreadCount(0);
               const res = await requestOrderNotificationPermission();
               if (res === 'granted') {
                 alert('Notifikasi komputer aktif!');
@@ -246,6 +268,11 @@ export function OrdersView({ onSelectOrder }: OrdersViewProps) {
           >
             <Bell className="w-3.5 h-3.5" />
             Aktifkan Notifikasi
+            {unreadCount > 0 && (
+              <span className="ml-0.5 inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 text-[10px] font-bold text-white bg-red-600 rounded-full tabular-nums">
+                {unreadCount > 99 ? '99+' : unreadCount}
+              </span>
+            )}
           </button>
 
           {orders.length > 0 && (
@@ -376,7 +403,7 @@ export function OrdersView({ onSelectOrder }: OrdersViewProps) {
                         <div className="flex items-center gap-1.5">
                           <button
                             type="button"
-                            onClick={() => onSelectOrder(order.id)}
+                            onClick={() => handleOpenOrder(order.id)}
                             className="font-mono text-xs font-semibold text-blue-700 hover:underline cursor-pointer"
                           >
                             {order.orderNumber}
@@ -417,7 +444,7 @@ export function OrdersView({ onSelectOrder }: OrdersViewProps) {
                         {order.approvalEvidenceImageUrl ? (
                           <button
                             type="button"
-                            onClick={() => onSelectOrder(order.id)}
+                            onClick={() => handleOpenOrder(order.id)}
                             className={`font-semibold hover:underline cursor-pointer ${
                               order.evidenceStatus === 'Valid'
                                 ? 'text-emerald-700'
@@ -466,7 +493,7 @@ export function OrdersView({ onSelectOrder }: OrdersViewProps) {
                           )}
                           <button
                             type="button"
-                            onClick={() => onSelectOrder(order.id)}
+                            onClick={() => handleOpenOrder(order.id)}
                             className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap cursor-pointer"
                           >
                             Track
