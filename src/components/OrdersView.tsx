@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
-import { Search, Trash2 } from 'lucide-react';
+import { Bell, Search, Trash2 } from 'lucide-react';
 import { EvidenceStatus, ORDER_FLOW, OrderStatus, RequestType, StockOrder } from '../types';
 import { useWarehouse } from '../context/WarehouseContext';
+import { requestOrderNotificationPermission } from '../utils/desktopNotifications';
 import {
   formatCurrency,
   formatTimestamp,
@@ -230,6 +231,22 @@ export function OrdersView({ onSelectOrder }: OrdersViewProps) {
             }}
             ariaLabel="Filter orders by date"
           />
+
+          <button
+            type="button"
+            onClick={async () => {
+              const res = await requestOrderNotificationPermission();
+              if (res === 'granted') {
+                alert('Notifikasi komputer aktif!');
+              } else if (res === 'denied') {
+                alert('Izin notifikasi diblokir. Aktifkan di Settings situs browser.');
+              }
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Bell className="w-3.5 h-3.5" />
+            Aktifkan Notifikasi
+          </button>
 
           {orders.length > 0 && (
             <button
@@ -534,3 +551,4 @@ export function OrdersView({ onSelectOrder }: OrdersViewProps) {
     </div>
   );
 }
+```[cite: 7]
