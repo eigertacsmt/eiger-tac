@@ -64,8 +64,8 @@ export function OrdersView({ onSelectOrder }: OrdersViewProps) {
   const [dateRange, setDateRange] = useState<DateRangeValue>(DEFAULT_DATE_RANGE);
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
-  const [decliningOrder, setDecliningOrder] = useState<StockOrder null |>(null);
-  const [erasingOrder, setErasingOrder] = useState<StockOrder null |>(null);
+  const [decliningOrder, setDecliningOrder] = useState<StockOrder | null>(null);
+  const [erasingOrder, setErasingOrder] = useState<StockOrder | null>(null);
   const [erasingAll, setErasingAll] = useState(false);
 
   const anyOrderHasDeductedStock = useMemo(
@@ -176,7 +176,7 @@ export function OrdersView({ onSelectOrder }: OrdersViewProps) {
 
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="relative">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"/>
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={query}
@@ -223,7 +223,9 @@ export function OrdersView({ onSelectOrder }: OrdersViewProps) {
             <option value="Missing">No Photo</option>
           </select>
 
-          <DateRangeFilter onChange="{(next)" value="{dateRange}"> {
+          <DateRangeFilter
+            value={dateRange}
+            onChange={(next) => {
               setDateRange(next);
               setCurrentPage(1);
             }}
@@ -242,7 +244,7 @@ export function OrdersView({ onSelectOrder }: OrdersViewProps) {
             }}
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <Bell className="w-3.5 h-3.5"/>
+            <Bell className="w-3.5 h-3.5" />
             Aktifkan Notifikasi
           </button>
 
@@ -252,7 +254,7 @@ export function OrdersView({ onSelectOrder }: OrdersViewProps) {
               onClick={() => setErasingAll(true)}
               className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-red-700 bg-white border border-red-200 rounded-md hover:bg-red-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Trash2 className="w-3.5 h-3.5"/>
+              <Trash2 className="w-3.5 h-3.5" />
               Erase History
             </button>
           )}
@@ -476,7 +478,7 @@ export function OrdersView({ onSelectOrder }: OrdersViewProps) {
                             aria-label={`Erase ${order.orderNumber}`}
                             title="Erase order"
                           >
-                            <Trash2 className="w-3.5 h-3.5"/>
+                            <Trash2 className="w-3.5 h-3.5" />
                           </button>
                         </div>
                       </td>
@@ -485,7 +487,14 @@ export function OrdersView({ onSelectOrder }: OrdersViewProps) {
                 })}
               </tbody>
             </table>
-            <Pagination 100]} 25, 50, currentPage="{safePage}" itemLabel="orders" onPageChange="{setCurrentPage}" onPageSizeChange="{(next)" pageSize="{pageSize}" pageSizeOptions="{[10," totalItems="{filteredOrders.length}"> {
+            <Pagination
+              currentPage={safePage}
+              totalItems={filteredOrders.length}
+              pageSize={pageSize}
+              pageSizeOptions={[10, 25, 50, 100]}
+              itemLabel="orders"
+              onPageChange={setCurrentPage}
+              onPageSizeChange={(next) => {
                 setPageSize(next);
                 setCurrentPage(1);
               }}
@@ -495,7 +504,9 @@ export function OrdersView({ onSelectOrder }: OrdersViewProps) {
       </div>
 
       {decliningOrder && (
-        <DeclineOrderModal onConfirm="{(reason)" order="{decliningOrder}"> {
+        <DeclineOrderModal
+          order={decliningOrder}
+          onConfirm={(reason) => {
             updateOrderStatus(decliningOrder.id, 'Declined', reason);
             setDecliningOrder(null);
           }}
@@ -504,7 +515,16 @@ export function OrdersView({ onSelectOrder }: OrdersViewProps) {
       )}
 
       {erasingOrder && (
-        <EraseOrdersModal !="=" && 'Cancelled' 'Declined' currencySymbol="{settings.currencySymbol}" erasingOrder.status erasingOrder.stockDeducted hasDeductedStock="{" mode="single" onConfirm="{(reason," order="{erasingOrder}" }> {
+        <EraseOrdersModal
+          mode="single"
+          order={erasingOrder}
+          hasDeductedStock={
+            erasingOrder.stockDeducted &&
+            erasingOrder.status !== 'Declined' &&
+            erasingOrder.status !== 'Cancelled'
+          }
+          currencySymbol={settings.currencySymbol}
+          onConfirm={(reason, restoreStock) => {
             const ok = eraseOrder(erasingOrder.id, reason, restoreStock);
             if (ok) setErasingOrder(null);
           }}
@@ -513,7 +533,12 @@ export function OrdersView({ onSelectOrder }: OrdersViewProps) {
       )}
 
       {erasingAll && (
-        <EraseOrdersModal currencySymbol="{settings.currencySymbol}" hasDeductedStock="{anyOrderHasDeductedStock}" mode="all" onConfirm="{(reason," totalOrdersCount="{orders.length}"> {
+        <EraseOrdersModal
+          mode="all"
+          totalOrdersCount={orders.length}
+          hasDeductedStock={anyOrderHasDeductedStock}
+          currencySymbol={settings.currencySymbol}
+          onConfirm={(reason, restoreStock) => {
             const erasedCount = eraseAllOrders(reason, restoreStock);
             if (erasedCount > 0) {
               setErasingAll(false);
