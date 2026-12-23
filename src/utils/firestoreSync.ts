@@ -20,6 +20,9 @@ const ORDERS_PATH = 'orders';
 const STORES_PATH = 'stores';
 const SETTINGS_PATH = 'settings/warehouse';
 
+// Batas aman string base64/data URL di RTDB agar tidak membengkakkan Downloads
+const MAX_INLINE_DATA_URL_CHARS = 120_000;
+
 function sanitizeKey(raw: string): string {
   return raw.replace(/[.#$[\]/]/g, '_');
 }
@@ -30,6 +33,26 @@ function stripUndefined<T extends Record<string, unknown>>(obj: T): Partial<T> {
     if (value !== undefined) clean[key] = value;
   }
   return clean as Partial<T>;
+}
+
+function sanitizeOrderForCloud(order: StockOrder, docId: string): Record<string, unknown> {
+  const rawUrl = order.approvalEvidenceImageUrl;
+  const isOversizedDataUrl =
+    typeof rawUrl === 'string' &&
+    rawUrl.startsWith('data:') &&
+    rawUrl.length > MAX_INLINE_DATA_URL_CHARS;
+
+  const payload: Record<string, unknown> = {
+    ...order,
+    id: docId,
+  };
+
+  if (isOversizedDataUrl) {
+    delete payload.approvalEvidenceImageUrl;
+    payload.evidenceStorageSkipped = true;
+  }
+
+  return stripUndefined(payload);
 }
 
 export function subscribeInventory(
@@ -123,7 +146,10 @@ export function subscribeSettings(
 }
 
 export async function saveSettingsToCloud(settings: WarehouseSettings): Promise<void> {
-  await set(ref(rtdb, SETTINGS_PATH), stripUndefined(settings as unknown as Record<string, unknown>));
+  await set(
+    ref(rtdb, SETTINGS_PATH),
+    stripUndefined(settings as unknown as Record<string, unknown>)
+  );
 }
 
 export async function saveInventoryItemToCloud(item: InventoryItem): Promise<void> {
@@ -136,6 +162,7 @@ export async function deleteInventoryItemFromCloud(itemId: string): Promise<void
 }
 
 export async function syncInventoryBatchToCloud(items: InventoryItem[]): Promise<void> {
+  if (items.length === 0) return;
   const updates: Record<string, unknown> = {};
   for (const item of items) {
     const docId = sanitizeKey(item.id || item.sku);
@@ -146,7 +173,17 @@ export async function syncInventoryBatchToCloud(items: InventoryItem[]): Promise
 
 export async function saveOrderToCloud(order: StockOrder): Promise<void> {
   const docId = sanitizeKey(order.id);
-  await set(ref(rtdb, `${ORDERS_PATH}/${docId}`), stripUndefined({ ...order, id: docId }));
+  await set(ref(rtdb, `${ORDERS_PATH}/${docId}`), sanitizeOrderForCloud(order, docId));
+}
+
+export async function updateOrderFieldsInCloud(
+  orderId: string,
+  patch: Partial<StockOrder>
+): Promise<void> {
+  const docId = sanitizeKey(orderId);
+  const cleanPatch = stripUndefined(patch as Record<string, unknown>);
+  if (Object.keys(cleanPatch).length === 0) return;
+  await update(ref(rtdb, `${ORDERS_PATH}/${docId}`), cleanPatch);
 }
 
 export async function deleteOrderFromCloud(orderId: string): Promise<void> {
@@ -163,6 +200,7 @@ export async function deleteStoreFromCloud(storeId: string): Promise<void> {
 }
 
 export async function syncStoresBatchToCloud(stores: StoreBranch[]): Promise<void> {
+  if (stores.length === 0) return;
   const updates: Record<string, unknown> = {};
   for (const store of stores) {
     const docId = sanitizeKey(store.id);
