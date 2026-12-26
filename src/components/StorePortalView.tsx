@@ -155,6 +155,13 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
   const [guideOpen, setGuideOpen] = useState(false);
   const [siteBubbleDismissed, setSiteBubbleDismissed] = useState(false);
 
+  const settingsWithMarquee = settings as typeof settings & {
+    portalMarqueeEnabled?: boolean;
+    portalMarqueeText?: string;
+  };
+  const marqueeText = (settingsWithMarquee.portalMarqueeText || '').trim();
+  const showMarquee = settingsWithMarquee.portalMarqueeEnabled !== false && marqueeText.length > 0;
+
   const selectedStore = useMemo(
     () => stores.find((s) => s.id === activeStoreId) || null,
     [stores, activeStoreId]
@@ -490,6 +497,18 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
 
   return (
     <div className="space-y-5">
+      {showMarquee && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="group overflow-hidden rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-xs font-medium text-amber-900"
+        >
+          <div className="animate-portal-marquee group-hover:[animation-play-state:paused]">
+            {marqueeText}
+          </div>
+        </div>
+      )}
+
       {/* Top Store Selector + Tab Bar */}
       <div className="bg-white border border-slate-200 rounded-lg px-6 py-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex flex-col sm:flex-row sm:items-center gap-3 min-w-0">
