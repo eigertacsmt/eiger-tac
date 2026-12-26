@@ -141,26 +141,31 @@
 }
 
 /* Store Portal running text reminder */
-@keyframes portal-marquee {
+@keyframes portal-marquee-track {
   0% {
-    transform: translateX(100%);
+    transform: translate3d(0, 0, 0);
   }
   100% {
-    transform: translateX(-100%);
+    transform: translate3d(-50%, 0, 0);
   }
 }
 
-.animate-portal-marquee {
-  display: inline-block;
-  white-space: nowrap;
+.portal-marquee-track {
+  display: flex;
+  width: max-content;
   will-change: transform;
-  animation: portal-marquee 18s linear infinite;
+  animation: portal-marquee-track 20s linear infinite;
+}
+
+.group:hover .portal-marquee-track {
+  animation-play-state: paused;
 }
 
 @media print {
-  .animate-portal-marquee {
+  .portal-marquee-track {
     animation: none !important;
     transform: none !important;
-    white-space: normal !important;
+    width: auto !important;
+    display: block !important;
   }
 }
