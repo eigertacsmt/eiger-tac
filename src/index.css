@@ -140,21 +140,22 @@
   }
 }
 
-/* Store Portal running text reminder */
-@keyframes portal-marquee-track {
+/* Store Portal running text reminder: 1 teks, mulai dari ujung kanan */
+@keyframes portal-marquee-right-to-left {
   0% {
     transform: translate3d(0, 0, 0);
   }
   100% {
-    transform: translate3d(-50%, 0, 0);
+    transform: translate3d(-100%, 0, 0);
   }
 }
 
 .portal-marquee-track {
-  display: flex;
-  width: max-content;
+  display: inline-block;
+  padding-left: 100%;
+  white-space: nowrap;
   will-change: transform;
-  animation: portal-marquee-track 20s linear infinite;
+  animation: portal-marquee-right-to-left 14s linear infinite;
 }
 
 .group:hover .portal-marquee-track {
@@ -165,7 +166,7 @@
   .portal-marquee-track {
     animation: none !important;
     transform: none !important;
-    width: auto !important;
-    display: block !important;
+    padding-left: 0 !important;
+    white-space: normal !important;
   }
 }
