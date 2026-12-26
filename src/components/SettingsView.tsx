@@ -480,6 +480,41 @@ export function SettingsView({ onAdminSignOut }: SettingsViewProps) {
         </div>
       </section>
 
+      {/* Store Portal Running Text Reminder */}
+      <section className="bg-white border border-slate-200 rounded-lg px-6 py-5 space-y-3">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900">Store Portal Running Text</h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Pengingat approval manager yang berjalan di bagian atas Store Order Portal.
+            </p>
+          </div>
+          <input
+            type="checkbox"
+            checked={settings.portalMarqueeEnabled ?? true}
+            onChange={(e) => updateSettings({ portalMarqueeEnabled: e.target.checked })}
+            aria-label="Enable Store Portal running text"
+            className="w-4 h-4 mt-1 accent-blue-700 shrink-0 cursor-pointer"
+          />
+        </div>
+        <div>
+          <label
+            htmlFor="setting-portal-marquee"
+            className="block text-xs font-medium text-slate-600 mb-1"
+          >
+            Reminder Message
+          </label>
+          <input
+            id="setting-portal-marquee"
+            type="text"
+            value={settings.portalMarqueeText ?? ''}
+            onChange={(e) => updateSettings({ portalMarqueeText: e.target.value })}
+            placeholder="Reminder: Setiap pengajuan order/retur wajib meminta approval Manager terlebih dahulu."
+            className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+          />
+        </div>
+      </section>
+
       {/* Warehouse Configuration */}
       <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="bg-white border border-slate-200 rounded-lg px-6 py-5 space-y-4">
