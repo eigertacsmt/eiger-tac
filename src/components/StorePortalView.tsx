@@ -503,8 +503,11 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
           aria-live="polite"
           className="group overflow-hidden rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-xs font-medium text-amber-900"
         >
-          <div className="animate-portal-marquee group-hover:[animation-play-state:paused]">
-            {marqueeText}
+          <div className="portal-marquee-track">
+            <span className="pr-12 whitespace-nowrap">{marqueeText}</span>
+            <span className="pr-12 whitespace-nowrap" aria-hidden="true">
+              {marqueeText}
+            </span>
           </div>
         </div>
       )}
