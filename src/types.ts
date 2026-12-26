@@ -172,6 +172,8 @@ export interface WarehouseSettings {
   orderNumberResetMonthly: boolean;
   orderNumberIncludeYearMonth: boolean;
   orderNumberLastMonth: string;
+  portalMarqueeEnabled?: boolean;
+  portalMarqueeText?: string;
 }
 
 export type WhatsAppNotificationKind =
