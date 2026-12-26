@@ -60,8 +60,11 @@ export function SettingsView({ onAdminSignOut }: SettingsViewProps) {
   const [storeModalOpen, setStoreModalOpen] = useState(false);
   const [editingStore, setEditingStore] = useState<StoreBranch | null>(null);
   const [confirmAction, setConfirmAction] = useState<'inventory' | 'stores' | 'reset' | null>(null);
+  const [confirmResetText, setConfirmResetText] = useState('');
   const [storePage, setStorePage] = useState(1);
   const [storePageSize, setStorePageSize] = useState(10);
+
+  const isResetPhraseValid = confirmResetText.trim() === 'Reset Data';
 
   const totalStorePages = Math.max(1, Math.ceil(stores.length / storePageSize));
   const safeStorePage = Math.min(storePage, totalStorePages);
@@ -926,27 +929,43 @@ export function SettingsView({ onAdminSignOut }: SettingsViewProps) {
               <button
                 type="button"
                 disabled={inventory.length === 0}
-                onClick={() => setConfirmAction('inventory')}
+                onClick={() => {
+                  setConfirmResetText('');
+                  setConfirmAction('inventory');
+                }}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-red-700 bg-white border border-red-200 rounded-md hover:bg-red-50 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap shrink-0 cursor-pointer self-start sm:self-auto"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 Remove All Stock
               </button>
             ) : (
-              <div className="flex items-center gap-2 shrink-0 self-start sm:self-auto">
+              <div className="flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-auto">
+                <input
+                  type="text"
+                  value={confirmResetText}
+                  onChange={(e) => setConfirmResetText(e.target.value)}
+                  placeholder='Ketik "Reset Data"'
+                  autoFocus
+                  className="w-40 px-2.5 py-1.5 text-xs border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-red-600"
+                />
                 <button
                   type="button"
+                  disabled={!isResetPhraseValid}
                   onClick={() => {
                     clearAllInventory();
                     setConfirmAction(null);
+                    setConfirmResetText('');
                   }}
-                  className="px-3.5 py-2 text-xs font-medium text-white bg-red-600 rounded-md hover:bg-red-700 whitespace-nowrap cursor-pointer"
+                  className="px-3.5 py-2 text-xs font-medium text-white bg-red-600 rounded-md hover:bg-red-700 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap cursor-pointer"
                 >
                   Confirm Delete All Stock
                 </button>
                 <button
                   type="button"
-                  onClick={() => setConfirmAction(null)}
+                  onClick={() => {
+                    setConfirmAction(null);
+                    setConfirmResetText('');
+                  }}
                   className="px-2.5 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
                 >
                   Cancel
@@ -966,27 +985,43 @@ export function SettingsView({ onAdminSignOut }: SettingsViewProps) {
               <button
                 type="button"
                 disabled={stores.length === 0}
-                onClick={() => setConfirmAction('stores')}
+                onClick={() => {
+                  setConfirmResetText('');
+                  setConfirmAction('stores');
+                }}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-red-700 bg-white border border-red-200 rounded-md hover:bg-red-50 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap shrink-0 cursor-pointer self-start sm:self-auto"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 Remove All Stores
               </button>
             ) : (
-              <div className="flex items-center gap-2 shrink-0 self-start sm:self-auto">
+              <div className="flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-auto">
+                <input
+                  type="text"
+                  value={confirmResetText}
+                  onChange={(e) => setConfirmResetText(e.target.value)}
+                  placeholder='Ketik "Reset Data"'
+                  autoFocus
+                  className="w-40 px-2.5 py-1.5 text-xs border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-red-600"
+                />
                 <button
                   type="button"
+                  disabled={!isResetPhraseValid}
                   onClick={() => {
                     clearAllStores();
                     setConfirmAction(null);
+                    setConfirmResetText('');
                   }}
-                  className="px-3.5 py-2 text-xs font-medium text-white bg-red-600 rounded-md hover:bg-red-700 whitespace-nowrap cursor-pointer"
+                  className="px-3.5 py-2 text-xs font-medium text-white bg-red-600 rounded-md hover:bg-red-700 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap cursor-pointer"
                 >
                   Confirm Delete All Stores
                 </button>
                 <button
                   type="button"
-                  onClick={() => setConfirmAction(null)}
+                  onClick={() => {
+                    setConfirmAction(null);
+                    setConfirmResetText('');
+                  }}
                   className="px-2.5 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
                 >
                   Cancel
@@ -1005,27 +1040,43 @@ export function SettingsView({ onAdminSignOut }: SettingsViewProps) {
             {confirmAction !== 'reset' ? (
               <button
                 type="button"
-                onClick={() => setConfirmAction('reset')}
+                onClick={() => {
+                  setConfirmResetText('');
+                  setConfirmAction('reset');
+                }}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer self-start sm:self-auto"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 Reset Data
               </button>
             ) : (
-              <div className="flex items-center gap-2 shrink-0 self-start sm:self-auto">
+              <div className="flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-auto">
+                <input
+                  type="text"
+                  value={confirmResetText}
+                  onChange={(e) => setConfirmResetText(e.target.value)}
+                  placeholder='Ketik "Reset Data"'
+                  autoFocus
+                  className="w-40 px-2.5 py-1.5 text-xs border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-red-600"
+                />
                 <button
                   type="button"
+                  disabled={!isResetPhraseValid}
                   onClick={() => {
                     resetDemoData();
                     setConfirmAction(null);
+                    setConfirmResetText('');
                   }}
-                  className="px-3.5 py-2 text-xs font-medium text-white bg-red-600 rounded-md hover:bg-red-700 whitespace-nowrap cursor-pointer"
+                  className="px-3.5 py-2 text-xs font-medium text-white bg-red-600 rounded-md hover:bg-red-700 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap cursor-pointer"
                 >
                   Confirm Reset
                 </button>
                 <button
                   type="button"
-                  onClick={() => setConfirmAction(null)}
+                  onClick={() => {
+                    setConfirmAction(null);
+                    setConfirmResetText('');
+                  }}
                   className="px-2.5 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
                 >
                   Cancel
