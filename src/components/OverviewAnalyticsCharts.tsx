@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Calendar, PieChart, Store } from 'lucide-react';
+import { Calendar, PieChart, Store, X } from 'lucide-react';
 import { InventoryItem, OrderStatus, RequestType, StockOrder, StoreBranch } from '../types';
 
 interface OverviewAnalyticsChartsProps {
@@ -24,6 +24,20 @@ interface StoreOutflowRow {
   qty: number;
   orders: number;
   categories: CategoryBreakdownRow[];
+}
+
+interface OutflowItemDetail {
+  orderId: string;
+  orderNumber: string;
+  requestType: RequestType;
+  status: OrderStatus;
+  storeId: string;
+  storeLabel: string;
+  sku: string;
+  name: string;
+  category: string;
+  qty: number;
+  dateMs: number;
 }
 
 const ACTIVE_OR_DELIVERED_STATUSES = new Set<OrderStatus>([
@@ -112,17 +126,30 @@ export function OverviewAnalyticsCharts({
   const [customStartDate, setCustomStartDate] = useState<string>(monthAgoInput);
   const [customEndDate, setCustomEndDate] = useState<string>(todayInput);
   const [selectedStoreId, setSelectedStoreId] = useState<string>('');
+  const [selectedCategory, setSelectedCategory] = useState<string>('');
+  const [detailSearch, setDetailSearch] = useState<string>('');
   const [storeQuery, setStoreQuery] = useState('');
   const [showAllCategories, setShowAllCategories] = useState(false);
   const [showAllStores, setShowAllStores] = useState(false);
 
-  const skuCategoryMap = useMemo(() => {
-    const map = new Map<string, string>();
+  const inventoryMetaMap = useMemo(() => {
+    const map = new Map<string, { category: string; name: string }>();
     for (const item of inventory) {
-      map.set(item.sku, item.category || 'Uncategorized');
+      map.set(item.sku, {
+        category: item.category || 'Uncategorized',
+        name: item.name || item.sku,
+      });
     }
     return map;
   }, [inventory]);
+
+  const storeMap = useMemo(() => {
+    const map = new Map<string, StoreBranch>();
+    for (const store of stores) {
+      map.set(store.id, store);
+    }
+    return map;
+  }, [stores]);
 
   const statusFilteredOrders = useMemo(() => {
     return orders.filter((order) => {
@@ -164,32 +191,60 @@ export function OverviewAnalyticsCharts({
     });
   }, [statusFilteredOrders, rangePreset, customStartDate, customEndDate]);
 
+  const outflowDetails = useMemo<OutflowItemDetail[]>(() => {
+    const rows: OutflowItemDetail[] = [];
+
+    for (const order of activeOrDeliveredOrders) {
+      const store = storeMap.get(order.storeId);
+      const storeLabel = store
+        ? `${store.code?.trim() || '-'} · ${store.name}`
+        : order.storeName || order.storeId;
+      const dt = getOrderDate(order);
+      const dateMs = dt ? dt.getTime() : 0;
+      const reqType: RequestType = order.requestType === 'RETUR' ? 'RETUR' : 'EA';
+
+      for (const line of order.items || []) {
+        const meta = inventoryMetaMap.get(line.sku);
+        const category = (line as { category?: string }).category || meta?.category || 'Uncategorized';
+        const name = (line as { name?: string }).name || meta?.name || line.sku;
+
+        rows.push({
+          orderId: order.id,
+          orderNumber: order.orderNumber || order.id,
+          requestType: reqType,
+          status: order.status,
+          storeId: order.storeId,
+          storeLabel,
+          sku: line.sku,
+          name,
+          category,
+          qty: Number(line.qty) || 0,
+          dateMs,
+        });
+      }
+    }
+
+    return rows.sort((a, b) => b.dateMs - a.dateMs);
+  }, [activeOrDeliveredOrders, storeMap, inventoryMetaMap]);
+
   const categoryOutflow = useMemo(() => {
     const totals = new Map<string, number>();
-    for (const order of activeOrDeliveredOrders) {
-      for (const line of order.items) {
-        const category = skuCategoryMap.get(line.sku) || 'Uncategorized';
-        totals.set(category, (totals.get(category) || 0) + line.qty);
-      }
+    for (const row of outflowDetails) {
+      totals.set(row.category, (totals.get(row.category) || 0) + row.qty);
     }
     return Array.from(totals.entries())
       .map(([category, qty]) => ({ category, qty }))
       .sort((a, b) => b.qty - a.qty);
-  }, [activeOrDeliveredOrders, skuCategoryMap]);
+  }, [outflowDetails]);
 
   const storeOutflow = useMemo(() => {
-    const storeMap = new Map<string, StoreBranch>();
-    for (const store of stores) {
-      storeMap.set(store.id, store);
-    }
-
     const totals = new Map<
       string,
       {
         storeId: string;
         label: string;
         qty: number;
-        orders: number;
+        orders: Set<string>;
         categoryMap: Map<string, number>;
       }
     >();
@@ -202,15 +257,16 @@ export function OverviewAnalyticsCharts({
         storeId: order.storeId,
         label,
         qty: 0,
-        orders: 0,
+        orders: new Set<string>(),
         categoryMap: new Map<string, number>(),
       };
 
       current.qty += order.totalUnits;
-      current.orders += 1;
+      current.orders.add(order.id);
 
-      for (const line of order.items) {
-        const category = skuCategoryMap.get(line.sku) || 'Uncategorized';
+      for (const line of order.items || []) {
+        const meta = inventoryMetaMap.get(line.sku);
+        const category = (line as { category?: string }).category || meta?.category || 'Uncategorized';
         current.categoryMap.set(category, (current.categoryMap.get(category) || 0) + line.qty);
       }
 
@@ -233,13 +289,13 @@ export function OverviewAnalyticsCharts({
         storeId: entry.storeId,
         label: entry.label,
         qty: entry.qty,
-        orders: entry.orders,
+        orders: entry.orders.size,
         categories,
       };
     });
 
     return rows.sort((a, b) => b.qty - a.qty);
-  }, [activeOrDeliveredOrders, stores, skuCategoryMap]);
+  }, [activeOrDeliveredOrders, storeMap, inventoryMetaMap]);
 
   const filteredStores = useMemo(() => {
     const q = storeQuery.trim().toLowerCase();
@@ -286,6 +342,26 @@ export function OverviewAnalyticsCharts({
     [storeOutflow, selectedStoreId]
   );
 
+  const detailRows = useMemo(() => {
+    const q = detailSearch.trim().toLowerCase();
+    return outflowDetails.filter((row) => {
+      if (selectedCategory && row.category !== selectedCategory) return false;
+      if (selectedStoreId && row.storeId !== selectedStoreId) return false;
+      if (!q) return true;
+      return (
+        row.sku.toLowerCase().includes(q) ||
+        row.name.toLowerCase().includes(q) ||
+        row.orderNumber.toLowerCase().includes(q) ||
+        row.storeLabel.toLowerCase().includes(q)
+      );
+    });
+  }, [outflowDetails, selectedCategory, selectedStoreId, detailSearch]);
+
+  const detailTotalQty = useMemo(
+    () => detailRows.reduce((sum, r) => sum + r.qty, 0),
+    [detailRows]
+  );
+
   const rangeLabel = useMemo(() => {
     if (rangePreset === '1M') return '1 bulan';
     if (rangePreset === '1W') return '1 minggu';
@@ -296,6 +372,8 @@ export function OverviewAnalyticsCharts({
     }
     return 'Custom';
   }, [rangePreset, customStartDate, customEndDate]);
+
+  const hasDetailSelection = Boolean(selectedCategory || selectedStoreId);
 
   return (
     <section className="space-y-4">
@@ -315,6 +393,7 @@ export function OverviewAnalyticsCharts({
               onChange={(e) => {
                 setRangePreset(e.target.value as RangePreset);
                 setSelectedStoreId('');
+                setSelectedCategory('');
                 setShowAllCategories(false);
                 setShowAllStores(false);
               }}
@@ -416,26 +495,38 @@ export function OverviewAnalyticsCharts({
                   </div>
                 </div>
 
-                <ul className="w-full space-y-2 min-w-0">
-                  {pieSlices.map((slice) => (
-                    <li
-                      key={slice.category}
-                      className="flex items-center justify-between gap-2 text-xs"
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span
-                          className="w-2.5 h-2.5 rounded-full shrink-0"
-                          style={{ backgroundColor: slice.color }}
-                        />
-                        <span className="font-medium text-slate-800 truncate">
-                          {slice.category}
-                        </span>
-                      </div>
-                      <span className="font-mono tabular-nums text-slate-600 shrink-0">
-                        {slice.qty} pcs ({slice.pct}%)
-                      </span>
-                    </li>
-                  ))}
+                <ul className="w-full space-y-1.5 min-w-0">
+                  {pieSlices.map((slice) => {
+                    const isActive = selectedCategory === slice.category;
+                    return (
+                      <li key={slice.category}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedCategory((prev) =>
+                              prev === slice.category ? '' : slice.category
+                            );
+                          }}
+                          className={`w-full flex items-center justify-between gap-2 text-xs px-2 py-1.5 rounded-md border transition-colors cursor-pointer ${
+                            isActive
+                              ? 'bg-blue-50 border-blue-200 text-blue-900'
+                              : 'border-transparent hover:bg-slate-50 text-slate-800'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className="w-2.5 h-2.5 rounded-full shrink-0"
+                              style={{ backgroundColor: slice.color }}
+                            />
+                            <span className="font-medium truncate">{slice.category}</span>
+                          </div>
+                          <span className="font-mono tabular-nums text-slate-600 shrink-0">
+                            {slice.qty} pcs ({slice.pct}%)
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
                 </ul>
               </div>
 
@@ -546,12 +637,22 @@ export function OverviewAnalyticsCharts({
                     Kategori {selectedStore.label}:
                   </span>
                   {selectedStore.categories.map((cat) => (
-                    <span
+                    <button
                       key={cat.category}
-                      className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 font-mono tabular-nums"
+                      type="button"
+                      onClick={() =>
+                        setSelectedCategory((prev) =>
+                          prev === cat.category ? '' : cat.category
+                        )
+                      }
+                      className={`px-1.5 py-0.5 rounded font-mono tabular-nums cursor-pointer ${
+                        selectedCategory === cat.category
+                          ? 'bg-blue-600 text-white'
+                          : 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                      }`}
                     >
                       {cat.category} {cat.qty} ({cat.pct}%)
-                    </span>
+                    </button>
                   ))}
                 </div>
               )}
@@ -571,6 +672,104 @@ export function OverviewAnalyticsCharts({
           )}
         </div>
       </div>
+
+      {/* Drill-down Detail Item */}
+      {hasDetailSelection && (
+        <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-700">
+                Detail Item Barang Keluar
+              </h3>
+              {selectedCategory && (
+                <span className="px-2 py-0.5 text-[11px] font-medium rounded bg-blue-50 text-blue-800 border border-blue-200">
+                  Kategori: {selectedCategory}
+                </span>
+              )}
+              {selectedStore && (
+                <span className="px-2 py-0.5 text-[11px] font-medium rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
+                  Store: {selectedStore.label}
+                </span>
+              )}
+              <span className="text-xs font-mono tabular-nums text-slate-500">
+                {detailTotalQty} pcs · {detailRows.length} baris
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={detailSearch}
+                onChange={(e) => setDetailSearch(e.target.value)}
+                placeholder="Cari SKU, nama barang, order..."
+                className="px-2.5 py-1 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedCategory('');
+                  setSelectedStoreId('');
+                  setDetailSearch('');
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+                Tutup
+              </button>
+            </div>
+          </div>
+
+          {detailRows.length === 0 ? (
+            <p className="text-xs text-slate-400 py-6 text-center">
+              Tidak ada rincian item yang cocok dengan filter saat ini.
+            </p>
+          ) : (
+            <div className="overflow-x-auto max-h-80">
+              <table className="w-full text-xs text-left">
+                <thead className="border-b border-slate-200 text-slate-500 bg-slate-50/70 sticky top-0">
+                  <tr>
+                    <th className="py-2 px-3">SKU</th>
+                    <th className="py-2 px-3">Nama Barang</th>
+                    <th className="py-2 px-3">Kategori</th>
+                    <th className="py-2 px-3">Store Tujuan</th>
+                    <th className="py-2 px-3">Order</th>
+                    <th className="py-2 px-3">Status</th>
+                    <th className="py-2 px-3 text-right">Qty</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {detailRows.map((row, idx) => (
+                    <tr
+                      key={`${row.orderId}-${row.sku}-${idx}`}
+                      className="hover:bg-slate-50/80"
+                    >
+                      <td className="py-2 px-3 font-mono text-slate-700 whitespace-nowrap">
+                        {row.sku}
+                      </td>
+                      <td className="py-2 px-3 text-slate-900">{row.name}</td>
+                      <td className="py-2 px-3 text-slate-700 whitespace-nowrap">
+                        {row.category}
+                      </td>
+                      <td className="py-2 px-3 text-slate-700 whitespace-nowrap">
+                        {row.storeLabel}
+                      </td>
+                      <td className="py-2 px-3 font-mono text-slate-700 whitespace-nowrap">
+                        {row.orderNumber} ({row.requestType})
+                      </td>
+                      <td className="py-2 px-3 text-slate-600 whitespace-nowrap">
+                        {row.status}
+                      </td>
+                      <td className="py-2 px-3 text-right font-mono font-semibold text-slate-900 tabular-nums">
+                        {row.qty}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
     </section>
   );
 }
