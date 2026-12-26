@@ -139,3 +139,28 @@
     display: block !important;
   }
 }
+
+/* Store Portal running text reminder */
+@keyframes portal-marquee {
+  0% {
+    transform: translateX(100%);
+  }
+  100% {
+    transform: translateX(-100%);
+  }
+}
+
+.animate-portal-marquee {
+  display: inline-block;
+  white-space: nowrap;
+  will-change: transform;
+  animation: portal-marquee 18s linear infinite;
+}
+
+@media print {
+  .animate-portal-marquee {
+    animation: none !important;
+    transform: none !important;
+    white-space: normal !important;
+  }
+}
