@@ -26,6 +26,7 @@ import {
   parseSpreadsheetText,
 } from '../utils/spreadsheet';
 import { InventoryImportModal } from './InventoryImportModal';
+import { StockMovementHistoryTab } from './StockMovementHistoryTab';
 import { Pagination } from './Pagination';
 import {
   DateRangeFilter,
@@ -51,11 +52,13 @@ interface InventoryViewProps {
 export function InventoryView({ onNotifyStores }: InventoryViewProps) {
   const {
     inventory,
+    stockMovements,
     exportLogs,
     settings,
     upsertInventoryItem,
     adjustStockQty,
     deleteInventoryItem,
+    clearStockMovements,
     applyInventoryImport,
     recordExportLog,
     downloadExportLogCsv,
@@ -64,6 +67,7 @@ export function InventoryView({ onNotifyStores }: InventoryViewProps) {
   } = useWarehouse();
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [inventoryTab, setInventoryTab] = useState<'catalog' | 'history'>('catalog');
   const [search, setSearch] = useState('');
   const [stockFilter, setStockFilter] = useState<'all' | 'low' | 'out'>('all');
   const [isDragging, setIsDragging] = useState(false);
@@ -408,168 +412,213 @@ export function InventoryView({ onNotifyStores }: InventoryViewProps) {
         </div>
       </div>
 
-      {/* Filters */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="relative w-full sm:w-72">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => {
-              setSearch(e.target.value);
-              setCurrentPage(1);
-            }}
-            placeholder="Search SKU, name, brand, category, bin..."
-            aria-label="Search inventory"
-            className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
-          />
-        </div>
-
-        <div className="inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg self-start sm:self-auto">
-          {(
-            [
-              { id: 'all', label: `All (${inventory.length})` },
-              {
-                id: 'low',
-                label: `Low Stock (${inventory.filter(isLowStockItem).length})`,
-              },
-              {
-                id: 'out',
-                label: `Out (${inventory.filter((i) => i.stockQty <= 0).length})`,
-              },
-            ] as const
-          ).map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => {
-                setStockFilter(tab.id);
-                setCurrentPage(1);
-              }}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                stockFilter === tab.id
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
+      {/* Tab Toggle: Catalog vs History Masuk / Keluar */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg border border-slate-200">
+          <button
+            type="button"
+            onClick={() => setInventoryTab('catalog')}
+            className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+              inventoryTab === 'catalog'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Catalog ({inventory.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setInventoryTab('history')}
+            className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+              inventoryTab === 'history'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            History Masuk / Keluar ({stockMovements.length})
+          </button>
         </div>
       </div>
 
-      {/* Inventory Table */}
-      <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-        {filteredItems.length === 0 ? (
-          <div className="px-6 py-12 text-center text-sm text-slate-500">
-            No inventory items match your filter.
+      {inventoryTab === 'catalog' ? (
+        <>
+          {/* Filters */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="relative w-full sm:w-72">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setCurrentPage(1);
+                }}
+                placeholder="Search SKU, name, brand, category, bin..."
+                aria-label="Search inventory"
+                className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+              />
+            </div>
+
+            <div className="inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg self-start sm:self-auto">
+              {(
+                [
+                  { id: 'all', label: `All (${inventory.length})` },
+                  {
+                    id: 'low',
+                    label: `Low Stock (${inventory.filter(isLowStockItem).length})`,
+                  },
+                  {
+                    id: 'out',
+                    label: `Out (${inventory.filter((i) => i.stockQty <= 0).length})`,
+                  },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    setStockFilter(tab.id);
+                    setCurrentPage(1);
+                  }}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                    stockFilter === tab.id
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
           </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50/70 text-left text-xs font-medium text-slate-500">
-                  <th className="py-2.5 px-6 whitespace-nowrap">SKU</th>
-                  <th className="py-2.5 px-4">Product</th>
-                  <th className="py-2.5 px-4 whitespace-nowrap">Bin</th>
-                  <th className="py-2.5 px-4 whitespace-nowrap text-right">Stock Qty</th>
-                  <th className="py-2.5 px-4 whitespace-nowrap text-right">Reorder</th>
-                  <th className="py-2.5 px-4 whitespace-nowrap text-right">Unit Price</th>
-                  <th className="py-2.5 px-4 whitespace-nowrap">Status</th>
-                  <th className="py-2.5 px-6 whitespace-nowrap text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {visibleItems.map((item) => {
-                  const status = getStockStatus(item.stockQty, LOW_STOCK_THRESHOLD);
-                  return (
-                    <tr key={item.id} className="hover:bg-slate-50/70 transition-colors">
-                      <td className="py-3 px-6 font-mono text-xs font-medium text-slate-900 whitespace-nowrap">
-                        {item.sku}
-                      </td>
-                      <td className="py-3 px-4">
-                        <p className="font-medium text-slate-900">{item.name}</p>
-                        <p className="text-xs text-slate-500">
-                          {[item.category, item.brand, item.genericCode ? `Gen ${item.genericCode}` : '', item.unit]
-                            .filter(Boolean)
-                            .join(' · ')}
-                        </p>
-                      </td>
-                      <td className="py-3 px-4 font-mono text-xs text-slate-600">
-                        <div className="max-w-[160px] truncate" title={item.binLocation}>
-                          {item.binLocation}
-                        </div>
-                        {item.zoneCodes && (
-                          <p className="text-[11px] font-sans text-slate-400 max-w-[160px] truncate" title={item.zoneCodes}>
-                            {item.zoneCodes}
-                          </p>
-                        )}
-                      </td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap">
-                        <input
-                          type="number"
-                          min={0}
-                          value={item.stockQty}
-                          onChange={(e) => adjustStockQty(item.id, Number(e.target.value))}
-                          aria-label={`Stock quantity for ${item.sku}`}
-                          className="w-20 px-2 py-1 text-right font-mono text-xs font-semibold tabular-nums text-slate-900 bg-white border border-slate-200 rounded focus:outline-none focus:ring-2 focus:ring-blue-600"
-                        />
-                        {(item.allocatedQty ?? 0) > 0 && (
-                          <p className="text-[10px] font-mono text-amber-700 mt-0.5">
-                            {item.allocatedQty} alloc
-                          </p>
-                        )}
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono text-xs tabular-nums text-slate-500 whitespace-nowrap">
-                        {item.reorderLevel}
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono text-xs tabular-nums text-slate-900 whitespace-nowrap">
-                        {formatCurrency(item.unitPrice, settings.currencySymbol)}
-                      </td>
-                      <td className="py-3 px-4 whitespace-nowrap">
-                        <span className={`text-xs font-medium ${status.colorClass}`}>
-                          {status.label}
-                        </span>
-                      </td>
-                      <td className="py-3 px-6 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-3">
-                          <button
-                            type="button"
-                            onClick={() => openEditModal(item)}
-                            className="text-xs font-medium text-blue-700 hover:underline cursor-pointer"
-                          >
-                            Edit
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => deleteInventoryItem(item.id)}
-                            className="text-slate-400 hover:text-red-600 cursor-pointer"
-                            aria-label={`Delete ${item.sku}`}
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </td>
+
+          {/* Inventory Table */}
+          <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+            {filteredItems.length === 0 ? (
+              <div className="px-6 py-12 text-center text-sm text-slate-500">
+                No inventory items match your filter.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50/70 text-left text-xs font-medium text-slate-500">
+                      <th className="py-2.5 px-6 whitespace-nowrap">SKU</th>
+                      <th className="py-2.5 px-4">Product</th>
+                      <th className="py-2.5 px-4 whitespace-nowrap">Bin</th>
+                      <th className="py-2.5 px-4 whitespace-nowrap text-right">Stock Qty</th>
+                      <th className="py-2.5 px-4 whitespace-nowrap text-right">Reorder</th>
+                      <th className="py-2.5 px-4 whitespace-nowrap text-right">Unit Price</th>
+                      <th className="py-2.5 px-4 whitespace-nowrap">Status</th>
+                      <th className="py-2.5 px-6 whitespace-nowrap text-right">Actions</th>
                     </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-            <Pagination
-              currentPage={safePage}
-              totalItems={filteredItems.length}
-              pageSize={pageSize}
-              pageSizeOptions={[10, 25, 50, 100]}
-              itemLabel="SKUs"
-              onPageChange={setCurrentPage}
-              onPageSizeChange={(next) => {
-                setPageSize(next);
-                setCurrentPage(1);
-              }}
-            />
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {visibleItems.map((item) => {
+                      const status = getStockStatus(item.stockQty, LOW_STOCK_THRESHOLD);
+                      return (
+                        <tr key={item.id} className="hover:bg-slate-50/70 transition-colors">
+                          <td className="py-3 px-6 font-mono text-xs font-medium text-slate-900 whitespace-nowrap">
+                            {item.sku}
+                          </td>
+                          <td className="py-3 px-4">
+                            <p className="font-medium text-slate-900">{item.name}</p>
+                            <p className="text-xs text-slate-500">
+                              {[
+                                item.category,
+                                item.brand,
+                                item.genericCode ? `Gen ${item.genericCode}` : '',
+                                item.unit,
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')}
+                            </p>
+                          </td>
+                          <td className="py-3 px-4 font-mono text-xs text-slate-600">
+                            <div className="max-w-[160px] truncate" title={item.binLocation}>
+                              {item.binLocation}
+                            </div>
+                            {item.zoneCodes && (
+                              <p
+                                className="text-[11px] font-sans text-slate-400 max-w-[160px] truncate"
+                                title={item.zoneCodes}
+                              >
+                                {item.zoneCodes}
+                              </p>
+                            )}
+                          </td>
+                          <td className="py-3 px-4 text-right whitespace-nowrap">
+                            <input
+                              type="number"
+                              min={0}
+                              value={item.stockQty}
+                              onChange={(e) => adjustStockQty(item.id, Number(e.target.value))}
+                              aria-label={`Stock quantity for ${item.sku}`}
+                              className="w-20 px-2 py-1 text-right font-mono text-xs font-semibold tabular-nums text-slate-900 bg-white border border-slate-200 rounded focus:outline-none focus:ring-2 focus:ring-blue-600"
+                            />
+                            {(item.allocatedQty ?? 0) > 0 && (
+                              <p className="text-[10px] font-mono text-amber-700 mt-0.5">
+                                {item.allocatedQty} alloc
+                              </p>
+                            )}
+                          </td>
+                          <td className="py-3 px-4 text-right font-mono text-xs tabular-nums text-slate-500 whitespace-nowrap">
+                            {item.reorderLevel}
+                          </td>
+                          <td className="py-3 px-4 text-right font-mono text-xs tabular-nums text-slate-900 whitespace-nowrap">
+                            {formatCurrency(item.unitPrice, settings.currencySymbol)}
+                          </td>
+                          <td className="py-3 px-4 whitespace-nowrap">
+                            <span className={`text-xs font-medium ${status.colorClass}`}>
+                              {status.label}
+                            </span>
+                          </td>
+                          <td className="py-3 px-6 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-3">
+                              <button
+                                type="button"
+                                onClick={() => openEditModal(item)}
+                                className="text-xs font-medium text-blue-700 hover:underline cursor-pointer"
+                              >
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => deleteInventoryItem(item.id)}
+                                className="text-slate-400 hover:text-red-600 cursor-pointer"
+                                aria-label={`Delete ${item.sku}`}
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+                <Pagination
+                  currentPage={safePage}
+                  totalItems={filteredItems.length}
+                  pageSize={pageSize}
+                  pageSizeOptions={[10, 25, 50, 100]}
+                  itemLabel="SKUs"
+                  onPageChange={setCurrentPage}
+                  onPageSizeChange={(next) => {
+                    setPageSize(next);
+                    setCurrentPage(1);
+                  }}
+                />
+              </div>
+            )}
           </div>
-        )}
-      </div>
+        </>
+      ) : (
+        <StockMovementHistoryTab
+          movements={stockMovements}
+          onClear={clearStockMovements}
+        />
+      )}
 
       {/* Export History Log */}
       <section className="bg-white border border-slate-200 rounded-lg overflow-hidden">
