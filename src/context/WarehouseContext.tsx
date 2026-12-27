@@ -54,6 +54,14 @@ import {
 } from '../utils/firestoreSync';
 import { showNewOrderNotification } from '../utils/desktopNotifications';
 
+export type LoanResolutionType = 'EA' | 'STO';
+
+export type StockOrderWithLoan = StockOrder & {
+  loanResolution?: LoanResolutionType;
+  loanResolvedAt?: string;
+  loanResolvedBy?: string;
+};
+
 const STORAGE_KEY = 'stockledger_state_v1';
 const CHANNEL_NAME = 'stockledger_realtime_sync';
 const NOTIFIED_ORDERS_KEY = 'eigertac_notified_order_ids_v1';
@@ -62,7 +70,7 @@ const MAX_NOTIFIED_IDS = 300;
 interface PersistedState {
   inventory: InventoryItem[];
   stores: StoreBranch[];
-  orders: StockOrder[];
+  orders: StockOrderWithLoan[];
   erasedOrders: ErasedOrderRecord[];
   erasedDeletionLogs: ErasedDeletionLog[];
   exportLogs: ExportLogEntry[];
@@ -96,9 +104,12 @@ function persistNotifiedOrderIds(set: Set<string>): void {
   }
 }
 
-function ordersFingerprint(orders: StockOrder[]): string {
+function ordersFingerprint(orders: StockOrderWithLoan[]): string {
   return orders
-    .map((o) => `${o.id}:${o.status}:${o.updatedAt || ''}:${o.totalUnits}`)
+    .map(
+      (o) =>
+        `${o.id}:${o.status}:${o.loanResolution || ''}:${o.updatedAt || ''}:${o.totalUnits}`
+    )
     .join('|');
 }
 
@@ -118,7 +129,10 @@ function buildInitialState(): PersistedState {
 }
 
 function normalizeRequestType(raw: unknown): RequestType {
-  return raw === 'RETUR' ? 'RETUR' : 'EA';
+  const upper = String(raw || '').trim().toUpperCase();
+  if (upper === 'RETUR') return 'RETUR';
+  if (upper === 'PEMINJAMAN' || upper === 'LOAN') return 'PEMINJAMAN' as RequestType;
+  return 'EA';
 }
 
 function normalizeOrderStatus(status: string): OrderStatus {
@@ -138,11 +152,19 @@ function normalizeOrderStatus(status: string): OrderStatus {
   return 'Pending';
 }
 
-function normalizeOrderRecord(ord: StockOrder): StockOrder {
+function normalizeLoanResolution(raw: unknown): LoanResolutionType | undefined {
+  const upper = String(raw || '').trim().toUpperCase();
+  if (upper === 'EA' || upper === 'STO') return upper;
+  return undefined;
+}
+
+function normalizeOrderRecord(ord: StockOrderWithLoan): StockOrderWithLoan {
+  const loanResolution = normalizeLoanResolution(ord.loanResolution);
   return {
     ...ord,
     requestType: normalizeRequestType(ord.requestType),
     status: normalizeOrderStatus(ord.status as string),
+    ...(loanResolution ? { loanResolution } : {}),
     timeline: Array.isArray(ord.timeline)
       ? ord.timeline.map((ev) => ({
           ...ev,
@@ -219,7 +241,7 @@ interface PlaceOrderPayload {
 interface WarehouseContextValue {
   inventory: InventoryItem[];
   stores: StoreBranch[];
-  orders: StockOrder[];
+  orders: StockOrderWithLoan[];
   erasedOrders: ErasedOrderRecord[];
   erasedDeletionLogs: ErasedDeletionLog[];
   exportLogs: ExportLogEntry[];
@@ -233,7 +255,12 @@ interface WarehouseContextValue {
   notify: (title: string, description?: string, tone?: ToastMessage['tone']) => void;
 
   // Orders & Fulfillment
-  placeOrder: (payload: PlaceOrderPayload) => StockOrder | null;
+  placeOrder: (payload: PlaceOrderPayload) => StockOrderWithLoan | null;
+  setOrderLoanResolution: (
+    orderId: string,
+    resolution: LoanResolutionType,
+    actor?: string
+  ) => boolean;
   updateOrderStatus: (
     orderId: string,
     nextStatus: OrderStatus,
@@ -399,7 +426,12 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
           if (Number.isFinite(localTime) && Number.isFinite(remoteTime) && localTime > remoteTime) {
             return local;
           }
-          return normalizedRemote;
+          return {
+            ...normalizedRemote,
+            loanResolution: normalizedRemote.loanResolution ?? local.loanResolution,
+            loanResolvedAt: normalizedRemote.loanResolvedAt ?? local.loanResolvedAt,
+            loanResolvedBy: normalizedRemote.loanResolvedBy ?? local.loanResolvedBy,
+          };
         });
 
         if (ordersFingerprint(prev.orders) === ordersFingerprint(merged)) {
@@ -615,7 +647,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
   );
 
   const placeOrder = useCallback(
-    (payload: PlaceOrderPayload): StockOrder | null => {
+    (payload: PlaceOrderPayload): StockOrderWithLoan | null => {
       const store = state.stores.find((s) => s.id === payload.storeId);
       if (!store) {
         notify('Select a valid store', 'Choose a partner store before placing an order.', 'error');
@@ -627,6 +659,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
       }
       const hasEvidence = Boolean(payload.approvalEvidenceImageUrl);
       const reqType = normalizeRequestType(payload.requestType);
+      const isLoan = String(reqType).toUpperCase() === 'PEMINJAMAN';
 
       const now = new Date().toISOString();
       const nowDate = new Date(now);
@@ -637,7 +670,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
         payload.items.reduce((sum, i) => sum + i.qty * i.unitPrice, 0).toFixed(2)
       );
 
-      const newOrder: StockOrder = {
+      const newOrder: StockOrderWithLoan = {
         id: makeId('ord'),
         orderNumber,
         storeId: store.id,
@@ -667,9 +700,11 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
           {
             status: 'Pending',
             timestamp: now,
-            note: hasEvidence
-              ? `${reqType} order submitted via Store Portal with approval evidence photo.`
-              : `${reqType} order submitted via Store Portal. Waiting for checking and approval evidence photo.`,
+            note: isLoan
+              ? 'PEMINJAMAN order submitted via Store Portal. Waiting for checking and EA/STO resolution.'
+              : hasEvidence
+                ? `${reqType} order submitted via Store Portal with approval evidence photo.`
+                : `${reqType} order submitted via Store Portal. Waiting for checking and approval evidence photo.`,
             actor: store.contactName || store.name,
           },
         ],
@@ -752,6 +787,55 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
     [state.orders, state.settings, state.stores, createAutoCsvEntry, notify]
   );
 
+  const setOrderLoanResolution = useCallback(
+    (orderId: string, resolution: LoanResolutionType, actor = 'Warehouse Desk'): boolean => {
+      const target = state.orders.find((o) => o.id === orderId);
+      if (!target) return false;
+      if (String(target.requestType).toUpperCase() !== 'PEMINJAMAN') {
+        notify('Invalid order type', 'EA/STO resolution only applies to PEMINJAMAN orders.', 'warning');
+        return false;
+      }
+
+      const now = new Date().toISOString();
+      let updatedOrderRef: StockOrderWithLoan | null = null;
+
+      setState((prev) => ({
+        ...prev,
+        orders: prev.orders.map((ord) => {
+          if (ord.id !== orderId) return ord;
+          const updated: StockOrderWithLoan = {
+            ...ord,
+            loanResolution: resolution,
+            loanResolvedAt: now,
+            loanResolvedBy: actor,
+            updatedAt: now,
+            timeline: [
+              ...ord.timeline,
+              {
+                status: ord.status,
+                timestamp: now,
+                note: `Peminjaman resolution set to ${resolution}.`,
+                actor,
+              },
+            ],
+          };
+          updatedOrderRef = updated;
+          return updated;
+        }),
+        lastSyncedAt: now,
+      }));
+
+      if (updatedOrderRef) {
+        saveOrderToCloud(updatedOrderRef).catch((err) =>
+          console.error('[RTDB] setOrderLoanResolution:', err)
+        );
+      }
+      notify(`Peminjaman set to ${resolution}`, target.orderNumber, 'success');
+      return true;
+    },
+    [state.orders, notify]
+  );
+
   const updateOrderNumber = useCallback(
     (orderId: string, newOrderNumber: string): { ok: boolean; error?: string } => {
       const cleaned = newOrderNumber.trim();
@@ -773,13 +857,13 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
         return { ok: false, error: `Order number "${cleaned}" is already in use.` };
       }
       const now = new Date().toISOString();
-      let updatedOrderRef: StockOrder | null = null;
+      let updatedOrderRef: StockOrderWithLoan | null = null;
 
       setState((prev) => ({
         ...prev,
         orders: prev.orders.map((ord) => {
           if (ord.id !== orderId) return ord;
-          const updated: StockOrder = {
+          const updated: StockOrderWithLoan = {
             ...ord,
             orderNumber: cleaned,
             updatedAt: now,
@@ -828,8 +912,23 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
       carrier?: string,
       trackingRef?: string
     ) => {
+      const targetBefore = state.orders.find((o) => o.id === orderId);
+      if (!targetBefore || targetBefore.status === nextStatus) return;
+
+      const isLoan = String(targetBefore.requestType).toUpperCase() === 'PEMINJAMAN';
+      if (isLoan && targetBefore.status === 'Checking' && nextStatus === 'Delivered') {
+        if (targetBefore.loanResolution !== 'EA' && targetBefore.loanResolution !== 'STO') {
+          notify(
+            'Pilih EA atau STO dulu',
+            'Tentukan apakah Peminjaman diselesaikan sebagai EA atau STO sebelum Delivered.',
+            'warning'
+          );
+          return;
+        }
+      }
+
       const now = new Date().toISOString();
-      let updatedOrderRef: StockOrder | null = null;
+      let updatedOrderRef: StockOrderWithLoan | null = null;
       const restoredInventory: InventoryItem[] = [];
 
       setState((prev) => {
@@ -862,6 +961,10 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
           );
         }
 
+        const isLoanTarget = String(target.requestType).toUpperCase() === 'PEMINJAMAN';
+        const loanSuffix =
+          isLoanTarget && target.loanResolution ? ` [${target.loanResolution}]` : '';
+
         const defaultNotes: Record<OrderStatus, string> = {
           Pending: 'Returned to pending queue.',
           Checking: 'Order is being checked by the warehouse team.',
@@ -869,17 +972,17 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
             ? `Moved to Manager Approval (${carrier}${trackingRef ? ` · Ref ${trackingRef}` : ''}).`
             : 'Checking complete — awaiting manager approval.',
           Delivered: carrier
-            ? `Delivered via ${carrier}${trackingRef ? ` (Ref ${trackingRef})` : ''}.`
-            : 'Delivery confirmed at partner store.',
+            ? `Delivered${loanSuffix} via ${carrier}${trackingRef ? ` (Ref ${trackingRef})` : ''}.`
+            : `Delivery confirmed${loanSuffix} at partner store.`,
           Declined: 'Order declined by warehouse and reserved stock restored.',
-          Cancelled: 'Order cancelled and reserved stock restored.',
+          Cancelled: `Order cancelled${loanSuffix} and reserved stock restored.`,
         };
 
         const cleanedNote = note?.trim();
 
         const updatedOrders = prev.orders.map((ord) => {
           if (ord.id !== orderId) return ord;
-          const updated: StockOrder = {
+          const updated: StockOrderWithLoan = {
             ...ord,
             status: nextStatus,
             stockDeducted,
@@ -951,19 +1054,19 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
 
       notify(`Status updated to ${nextStatus}`, 'Synced across active store views.', 'success');
     },
-    [createAutoCsvEntry, notify]
+    [state.orders, createAutoCsvEntry, notify]
   );
 
   const reviewOrderEvidence = useCallback(
     (orderId: string, decision: 'Valid' | 'Invalid', note?: string) => {
       const now = new Date().toISOString();
-      let updatedOrderRef: StockOrder | null = null;
+      let updatedOrderRef: StockOrderWithLoan | null = null;
 
       setState((prev) => ({
         ...prev,
         orders: prev.orders.map((ord) => {
           if (ord.id !== orderId) return ord;
-          const updated: StockOrder = {
+          const updated: StockOrderWithLoan = {
             ...ord,
             evidenceStatus: decision,
             evidenceReviewedAt: now,
@@ -998,13 +1101,13 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
   const replaceOrderEvidence = useCallback(
     (orderId: string, imageUrl: string, imageName: string): boolean => {
       const now = new Date().toISOString();
-      let updatedOrderRef: StockOrder | null = null;
+      let updatedOrderRef: StockOrderWithLoan | null = null;
 
       setState((prev) => ({
         ...prev,
         orders: prev.orders.map((ord) => {
           if (ord.id !== orderId) return ord;
-          const updated: StockOrder = {
+          const updated: StockOrderWithLoan = {
             ...ord,
             approvalEvidenceImageUrl: imageUrl,
             approvalEvidenceImageName: imageName.trim() || 'approval-evidence.jpg',
@@ -1067,7 +1170,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
         .map((c) => `${c.sku}: ${c.previousQty} → ${c.newQty}`)
         .join(', ');
 
-      let updatedOrderRef: StockOrder | null = null;
+      let updatedOrderRef: StockOrderWithLoan | null = null;
       const changedInventory: InventoryItem[] = [];
 
       setState((prev) => {
@@ -1099,7 +1202,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
           );
         }
 
-        const updatedOrder: StockOrder = {
+        const updatedOrder: StockOrderWithLoan = {
           ...currentOrder,
           items: nextItems,
           totalUnits,
@@ -1362,7 +1465,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
       const record = state.erasedOrders.find((r) => r.id === erasedId);
       if (!record) return false;
       const now = new Date().toISOString();
-      const restoredOrder: StockOrder = { ...record.order, updatedAt: now };
+      const restoredOrder: StockOrderWithLoan = { ...record.order, updatedAt: now };
 
       setState((prev) => ({
         ...prev,
@@ -1735,6 +1838,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
         dismissToast,
         notify,
         placeOrder,
+        setOrderLoanResolution,
         updateOrderStatus,
         reviewOrderEvidence,
         replaceOrderEvidence,
