@@ -19,6 +19,8 @@ export type OrderPriority = 'Standard' | 'Urgent';
 
 export type RequestType = 'EA' | 'RETUR' | 'PEMINJAMAN';
 
+export type LoanResolutionType = 'EA' | 'STO';
+
 export type EvidenceStatus = 'Pending Review' | 'Valid' | 'Invalid';
 
 export interface InventoryItem {
@@ -88,6 +90,9 @@ export interface StockOrder {
   storeName: string;
   storeRegion: string;
   requestType?: RequestType;
+  loanResolution?: LoanResolutionType;
+  loanResolvedAt?: string;
+  loanResolvedBy?: string;
   status: OrderStatus;
   priority: OrderPriority;
   items: OrderLineItem[];
