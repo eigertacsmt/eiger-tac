@@ -10,6 +10,7 @@ import {
   OrderQtyAdjustment,
   OrderStatus,
   RequestType,
+  StockMovementLog,
   StockOrder,
   StoreBranch,
   StoreImportRow,
@@ -63,9 +64,11 @@ export type StockOrderWithLoan = StockOrder & {
 };
 
 const STORAGE_KEY = 'stockledger_state_v1';
+const MOVEMENTS_STORAGE_KEY = 'stockledger_movements_v1';
 const CHANNEL_NAME = 'stockledger_realtime_sync';
 const NOTIFIED_ORDERS_KEY = 'eigertac_notified_order_ids_v1';
 const MAX_NOTIFIED_IDS = 300;
+const MAX_MOVEMENT_LOGS = 1000;
 
 interface PersistedState {
   inventory: InventoryItem[];
@@ -82,6 +85,17 @@ interface PersistedState {
 
 function makeId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function loadStockMovements(): StockMovementLog[] {
+  try {
+    const raw = localStorage.getItem(MOVEMENTS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as StockMovementLog[]) : [];
+  } catch {
+    return [];
+  }
 }
 
 function loadNotifiedOrderIds(): Set<string> {
@@ -242,6 +256,7 @@ interface WarehouseContextValue {
   inventory: InventoryItem[];
   stores: StoreBranch[];
   orders: StockOrderWithLoan[];
+  stockMovements: StockMovementLog[];
   erasedOrders: ErasedOrderRecord[];
   erasedDeletionLogs: ErasedDeletionLog[];
   exportLogs: ExportLogEntry[];
@@ -297,6 +312,7 @@ interface WarehouseContextValue {
   adjustStockQty: (itemId: string, newQty: number) => void;
   deleteInventoryItem: (itemId: string) => void;
   clearAllInventory: () => void;
+  clearStockMovements: () => void;
   applyInventoryImport: (rows: InventoryImportRow[], mode: 'merge' | 'replace') => void;
   recordExportLog: (
     trigger: ExportLogEntry['trigger'],
@@ -330,6 +346,7 @@ const WarehouseContext = createContext<WarehouseContextValue | null>(null);
 
 export function WarehouseProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<PersistedState>(loadPersistedState);
+  const [stockMovements, setStockMovements] = useState<StockMovementLog[]>(loadStockMovements);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const channelRef = useRef<BroadcastChannel | null>(null);
   const tabIdRef = useRef<string>(makeId('tab'));
@@ -337,6 +354,20 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
   const hasSeededCloudRef = useRef(false);
   const initializedOrdersRef = useRef(false);
   const notifiedOrderIdsRef = useRef<Set<string>>(loadNotifiedOrderIds());
+
+  const appendMovementLogs = useCallback(
+    (entries: Omit<StockMovementLog, 'id' | 'timestamp'>[], timestamp?: string) => {
+      if (entries.length === 0) return;
+      const ts = timestamp || new Date().toISOString();
+      const created: StockMovementLog[] = entries.map((entry, idx) => ({
+        ...entry,
+        id: makeId(`mov-${idx}`),
+        timestamp: ts,
+      }));
+      setStockMovements((prev) => [...created, ...prev].slice(0, MAX_MOVEMENT_LOGS));
+    },
+    []
+  );
 
   const notify = useCallback(
     (title: string, description?: string, tone: ToastMessage['tone'] = 'info') => {
@@ -352,6 +383,18 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
+
+  // Persist stock movements separately so large inventory imports do not bloat main state
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        MOVEMENTS_STORAGE_KEY,
+        JSON.stringify(stockMovements.slice(0, MAX_MOVEMENT_LOGS))
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [stockMovements]);
 
   // Deduplicated new-order desktop alert across tabs & reloads
   useEffect(() => {
@@ -568,6 +611,16 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
           // Ignore malformed storage event
         }
       }
+      if (e.key === MOVEMENTS_STORAGE_KEY && e.newValue) {
+        try {
+          const parsedMovements = JSON.parse(e.newValue) as StockMovementLog[];
+          if (Array.isArray(parsedMovements)) {
+            setStockMovements(parsedMovements);
+          }
+        } catch {
+          // Ignore malformed storage event
+        }
+      }
     };
     window.addEventListener('storage', handleStorage);
 
@@ -714,18 +767,38 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
       persistNotifiedOrderIds(notifiedOrderIdsRef.current);
 
       const changedInventory: InventoryItem[] = [];
+      const outMovements: Omit<StockMovementLog, 'id' | 'timestamp'>[] = [];
 
       setState((prev) => {
         const nextInventory = prev.settings.deductStockOnOrderPlace
           ? prev.inventory.map((inv) => {
               const line = payload.items.find((li) => li.sku === inv.sku);
               if (!line) return inv;
+              const nextQty = Math.max(0, inv.stockQty - line.qty);
+              const deductedQty = inv.stockQty - nextQty;
               const updated = {
                 ...inv,
-                stockQty: Math.max(0, inv.stockQty - line.qty),
+                stockQty: nextQty,
                 updatedAt: now,
               };
               changedInventory.push(updated);
+              if (deductedQty > 0) {
+                outMovements.push({
+                  direction: 'OUT',
+                  source: 'ORDER_DELIVERED',
+                  sku: inv.sku,
+                  itemName: inv.name,
+                  unit: inv.unit,
+                  qty: deductedQty,
+                  previousQty: inv.stockQty,
+                  newQty: nextQty,
+                  reference: orderNumber,
+                  storeCode: store.code,
+                  storeName: store.name,
+                  note: `${reqType} order placed`,
+                  actor: store.contactName || store.name,
+                });
+              }
               return updated;
             })
           : prev.inventory;
@@ -766,6 +839,8 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
         };
       });
 
+      appendMovementLogs(outMovements, now);
+
       saveOrderToCloud(newOrder).catch((err) => console.error('[RTDB] placeOrder:', err));
       if (changedInventory.length > 0) {
         syncInventoryBatchToCloud(changedInventory).catch((err) =>
@@ -784,7 +859,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
       );
       return newOrder;
     },
-    [state.orders, state.settings, state.stores, createAutoCsvEntry, notify]
+    [state.orders, state.settings, state.stores, createAutoCsvEntry, appendMovementLogs, notify]
   );
 
   const setOrderLoanResolution = useCallback(
@@ -930,6 +1005,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
       const now = new Date().toISOString();
       let updatedOrderRef: StockOrderWithLoan | null = null;
       const restoredInventory: InventoryItem[] = [];
+      const inMovements: Omit<StockMovementLog, 'id' | 'timestamp'>[] = [];
 
       setState((prev) => {
         const target = prev.orders.find((o) => o.id === orderId);
@@ -943,12 +1019,29 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
           nextInventory = prev.inventory.map((inv) => {
             const line = target.items.find((li) => li.sku === inv.sku);
             if (!line) return inv;
+            const nextQty = inv.stockQty + line.qty;
             const restored = {
               ...inv,
-              stockQty: inv.stockQty + line.qty,
+              stockQty: nextQty,
               updatedAt: now,
             };
             restoredInventory.push(restored);
+            inMovements.push({
+              direction: 'IN',
+              source:
+                nextStatus === 'Declined' ? 'ORDER_DECLINED_RESTORE' : 'ORDER_CANCELLED_RESTORE',
+              sku: inv.sku,
+              itemName: inv.name,
+              unit: inv.unit,
+              qty: line.qty,
+              previousQty: inv.stockQty,
+              newQty: nextQty,
+              reference: target.orderNumber,
+              storeCode: target.storeCode,
+              storeName: target.storeName,
+              note: note?.trim() || `Order ${nextStatus.toLowerCase()}`,
+              actor: 'Warehouse Desk',
+            });
             return restored;
           });
           stockDeducted = false;
@@ -1041,6 +1134,8 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
         };
       });
 
+      appendMovementLogs(inMovements, now);
+
       if (updatedOrderRef) {
         saveOrderToCloud(updatedOrderRef).catch((err) =>
           console.error('[RTDB] updateOrderStatus:', err)
@@ -1054,7 +1149,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
 
       notify(`Status updated to ${nextStatus}`, 'Synced across active store views.', 'success');
     },
-    [state.orders, createAutoCsvEntry, notify]
+    [state.orders, createAutoCsvEntry, appendMovementLogs, notify]
   );
 
   const reviewOrderEvidence = useCallback(
@@ -1172,6 +1267,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
 
       let updatedOrderRef: StockOrderWithLoan | null = null;
       const changedInventory: InventoryItem[] = [];
+      const adjMovements: Omit<StockMovementLog, 'id' | 'timestamp'>[] = [];
 
       setState((prev) => {
         const currentOrder = prev.orders.find((o) => o.id === orderId);
@@ -1187,12 +1283,31 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
           nextInventory = prev.inventory.map((inv) => {
             const delta = deltaBySku.get(inv.sku.toUpperCase());
             if (!delta) return inv;
+            const nextQty = Math.max(0, inv.stockQty - delta);
             const adjusted = {
               ...inv,
-              stockQty: Math.max(0, inv.stockQty - delta),
+              stockQty: nextQty,
               updatedAt: now,
             };
             changedInventory.push(adjusted);
+            const actualDiff = nextQty - inv.stockQty;
+            if (actualDiff !== 0) {
+              adjMovements.push({
+                direction: actualDiff > 0 ? 'IN' : 'OUT',
+                source: 'MANUAL_ADJUSTMENT',
+                sku: inv.sku,
+                itemName: inv.name,
+                unit: inv.unit,
+                qty: Math.abs(actualDiff),
+                previousQty: inv.stockQty,
+                newQty: nextQty,
+                reference: currentOrder.orderNumber,
+                storeCode: currentOrder.storeCode,
+                storeName: currentOrder.storeName,
+                note: `Order qty adjusted: ${cleanedReason}`,
+                actor: 'Warehouse Desk',
+              });
+            }
             return adjusted;
           });
           autoLog = createAutoCsvEntry(
@@ -1257,6 +1372,8 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
         };
       });
 
+      appendMovementLogs(adjMovements, now);
+
       if (updatedOrderRef) {
         saveOrderToCloud(updatedOrderRef).catch((err) =>
           console.error('[RTDB] updateOrderItemQuantities:', err)
@@ -1277,7 +1394,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
       );
       return true;
     },
-    [state.orders, state.settings.notifyStoresOnStockChange, createAutoCsvEntry, notify]
+    [state.orders, state.settings.notifyStoresOnStockChange, createAutoCsvEntry, appendMovementLogs, notify]
   );
 
   const eraseOrder = useCallback(
@@ -1299,6 +1416,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
         target.status !== 'Cancelled';
 
       const restoredInventory: InventoryItem[] = [];
+      const restoreMovements: Omit<StockMovementLog, 'id' | 'timestamp'>[] = [];
 
       setState((prev) => {
         const currentOrder = prev.orders.find((o) => o.id === orderId);
@@ -1322,8 +1440,24 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
             const delta = restoreBySku.get(inv.sku.toUpperCase());
             if (!delta) return inv;
             stockChanged = true;
-            const restored = { ...inv, stockQty: inv.stockQty + delta, updatedAt: now };
+            const nextQty = inv.stockQty + delta;
+            const restored = { ...inv, stockQty: nextQty, updatedAt: now };
             restoredInventory.push(restored);
+            restoreMovements.push({
+              direction: 'IN',
+              source: 'ORDER_ERASED_RESTORE',
+              sku: inv.sku,
+              itemName: inv.name,
+              unit: inv.unit,
+              qty: delta,
+              previousQty: inv.stockQty,
+              newQty: nextQty,
+              reference: currentOrder.orderNumber,
+              storeCode: currentOrder.storeCode,
+              storeName: currentOrder.storeName,
+              note: `Erased order: ${cleanedReason}`,
+              actor: 'Warehouse Admin',
+            });
             return restored;
           });
         }
@@ -1351,6 +1485,8 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
         };
       });
 
+      appendMovementLogs(restoreMovements, now);
+
       deleteOrderFromCloud(orderId).catch((err) => console.error('[RTDB] eraseOrder:', err));
       if (restoredInventory.length > 0) {
         syncInventoryBatchToCloud(restoredInventory).catch((err) =>
@@ -1367,7 +1503,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
       );
       return true;
     },
-    [state.orders, createAutoCsvEntry, notify]
+    [state.orders, createAutoCsvEntry, appendMovementLogs, notify]
   );
 
   const eraseAllOrders = useCallback(
@@ -1384,6 +1520,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
 
       const now = new Date().toISOString();
       const restoredInventory: InventoryItem[] = [];
+      const restoreMovements: Omit<StockMovementLog, 'id' | 'timestamp'>[] = [];
 
       setState((prev) => {
         if (prev.orders.length === 0) return prev;
@@ -1407,8 +1544,22 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
                 const delta = restoreBySku.get(inv.sku.toUpperCase());
                 if (!delta) return inv;
                 stockChanged = true;
-                const restored = { ...inv, stockQty: inv.stockQty + delta, updatedAt: now };
+                const nextQty = inv.stockQty + delta;
+                const restored = { ...inv, stockQty: nextQty, updatedAt: now };
                 restoredInventory.push(restored);
+                restoreMovements.push({
+                  direction: 'IN',
+                  source: 'ORDER_ERASED_RESTORE',
+                  sku: inv.sku,
+                  itemName: inv.name,
+                  unit: inv.unit,
+                  qty: delta,
+                  previousQty: inv.stockQty,
+                  newQty: nextQty,
+                  reference: 'BULK-ERASE',
+                  note: `Bulk erase orders: ${cleanedReason}`,
+                  actor: 'Warehouse Admin',
+                });
                 return restored;
               })
             : prev.inventory;
@@ -1445,6 +1596,8 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
         };
       });
 
+      appendMovementLogs(restoreMovements, now);
+
       Promise.all(ordersToErase.map((o) => deleteOrderFromCloud(o.id))).catch((err) =>
         console.error('[RTDB] eraseAllOrders:', err)
       );
@@ -1457,7 +1610,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
       notify(`Erased ${count} orders`, 'Archived to History Erased.', 'info');
       return count;
     },
-    [state.orders, createAutoCsvEntry, notify]
+    [state.orders, createAutoCsvEntry, appendMovementLogs, notify]
   );
 
   const restoreErasedOrder = useCallback(
@@ -1522,45 +1675,101 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
       const now = new Date().toISOString();
       const id = item.id || makeId('sku');
       const nextItem: InventoryItem = { ...item, id, updatedAt: now };
+      const movementsToAdd: Omit<StockMovementLog, 'id' | 'timestamp'>[] = [];
 
       setState((prev) => {
-        const exists = prev.inventory.some((i) => i.id === id);
-        const nextInventory = exists
+        const existing = prev.inventory.find((i) => i.id === id);
+        if (!existing && nextItem.stockQty > 0) {
+          movementsToAdd.push({
+            direction: 'IN',
+            source: 'MANUAL_ADD_SKU',
+            sku: nextItem.sku,
+            itemName: nextItem.name,
+            unit: nextItem.unit,
+            qty: nextItem.stockQty,
+            previousQty: 0,
+            newQty: nextItem.stockQty,
+            reference: 'MANUAL-SKU',
+            note: 'Manual SKU added with initial stock',
+            actor: 'Warehouse Admin',
+          });
+        } else if (existing && existing.stockQty !== nextItem.stockQty) {
+          const diff = nextItem.stockQty - existing.stockQty;
+          movementsToAdd.push({
+            direction: diff > 0 ? 'IN' : 'OUT',
+            source: 'MANUAL_ADJUSTMENT',
+            sku: nextItem.sku,
+            itemName: nextItem.name,
+            unit: nextItem.unit,
+            qty: Math.abs(diff),
+            previousQty: existing.stockQty,
+            newQty: nextItem.stockQty,
+            reference: 'MANUAL-EDIT',
+            note: 'SKU edited manually',
+            actor: 'Warehouse Admin',
+          });
+        }
+
+        const nextInventory = existing
           ? prev.inventory.map((i) => (i.id === id ? nextItem : i))
           : [nextItem, ...prev.inventory];
         return { ...prev, inventory: nextInventory, lastSyncedAt: now };
       });
+
+      appendMovementLogs(movementsToAdd, now);
 
       saveInventoryItemToCloud(nextItem).catch((err) =>
         console.error('[RTDB] upsertInventoryItem:', err)
       );
       notify(item.id ? 'SKU updated' : 'SKU added', nextItem.sku, 'success');
     },
-    [notify]
+    [appendMovementLogs, notify]
   );
 
-  const adjustStockQty = useCallback((itemId: string, newQty: number) => {
-    const now = new Date().toISOString();
-    const clamped = Math.max(0, Math.floor(Number(newQty) || 0));
-    let updatedItemRef: InventoryItem | null = null;
+  const adjustStockQty = useCallback(
+    (itemId: string, newQty: number) => {
+      const now = new Date().toISOString();
+      const clamped = Math.max(0, Math.floor(Number(newQty) || 0));
+      let updatedItemRef: InventoryItem | null = null;
+      const movementsToAdd: Omit<StockMovementLog, 'id' | 'timestamp'>[] = [];
 
-    setState((prev) => ({
-      ...prev,
-      inventory: prev.inventory.map((inv) => {
-        if (inv.id !== itemId) return inv;
-        const updated = { ...inv, stockQty: clamped, updatedAt: now };
-        updatedItemRef = updated;
-        return updated;
-      }),
-      lastSyncedAt: now,
-    }));
+      setState((prev) => ({
+        ...prev,
+        inventory: prev.inventory.map((inv) => {
+          if (inv.id !== itemId) return inv;
+          const diff = clamped - inv.stockQty;
+          if (diff !== 0) {
+            movementsToAdd.push({
+              direction: diff > 0 ? 'IN' : 'OUT',
+              source: 'MANUAL_ADJUSTMENT',
+              sku: inv.sku,
+              itemName: inv.name,
+              unit: inv.unit,
+              qty: Math.abs(diff),
+              previousQty: inv.stockQty,
+              newQty: clamped,
+              reference: 'MANUAL-ADJ',
+              note: 'Inline stock quantity adjustment',
+              actor: 'Warehouse Admin',
+            });
+          }
+          const updated = { ...inv, stockQty: clamped, updatedAt: now };
+          updatedItemRef = updated;
+          return updated;
+        }),
+        lastSyncedAt: now,
+      }));
 
-    if (updatedItemRef) {
-      saveInventoryItemToCloud(updatedItemRef).catch((err) =>
-        console.error('[RTDB] adjustStockQty:', err)
-      );
-    }
-  }, []);
+      appendMovementLogs(movementsToAdd, now);
+
+      if (updatedItemRef) {
+        saveInventoryItemToCloud(updatedItemRef).catch((err) =>
+          console.error('[RTDB] adjustStockQty:', err)
+        );
+      }
+    },
+    [appendMovementLogs]
+  );
 
   const deleteInventoryItem = useCallback(
     (itemId: string) => {
@@ -1584,6 +1793,17 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
     notify('Inventory cleared locally', undefined, 'warning');
   }, [notify]);
 
+  const clearStockMovements = useCallback(() => {
+    setStockMovements([]);
+    try {
+      localStorage.removeItem(MOVEMENTS_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+    notify('Movement history cleared', undefined, 'info');
+  }, [notify]);
+
+  // Intentionally excluded from stockMovements: import file stock additions are not recorded in history
   const applyInventoryImport = useCallback(
     (rows: InventoryImportRow[], mode: 'merge' | 'replace') => {
       const now = new Date().toISOString();
@@ -1821,7 +2041,9 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
   const resetDemoData = useCallback(() => {
     const fresh = buildInitialState();
     localStorage.removeItem(STORAGE_KEY);
+    localStorage.removeItem(MOVEMENTS_STORAGE_KEY);
     setState(fresh);
+    setStockMovements([]);
     if (!hasSeededCloudRef.current) {
       syncInventoryBatchToCloud(fresh.inventory).catch(console.error);
       syncStoresBatchToCloud(fresh.stores).catch(console.error);
@@ -1833,6 +2055,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
     <WarehouseContext.Provider
       value={{
         ...state,
+        stockMovements,
         toasts,
         setActiveStoreId,
         dismissToast,
@@ -1852,6 +2075,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
         adjustStockQty,
         deleteInventoryItem,
         clearAllInventory,
+        clearStockMovements,
         applyInventoryImport,
         recordExportLog,
         downloadExportLogCsv,
