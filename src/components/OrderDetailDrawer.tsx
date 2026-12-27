@@ -1001,6 +1001,3 @@ export function OrderDetailDrawer({ order, onClose, readOnly = false }: OrderDet
     </div>
   );
 }
-```[cite: 7]
-
-Setelah di-paste, jalankan `npx tsc --noEmit && npm run build`, *deploy* ulang, lalu tekan **Ctrl+Shift+R** di browser.
