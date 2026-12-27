@@ -61,8 +61,8 @@ type TrackSort = 'newest' | 'oldest' | 'value-desc' | 'value-asc' | 'units-desc'
 
 const LOAN_ALLOWED_SITE_CODES = new Set(['2002', '2462']);
 
-const EA_ORDER_FLOW: OrderStatus[] = ['Pending', 'Checking', 'Delivered'];
-const RETUR_ORDER_FLOW: OrderStatus[] = [
+const EA_ORDER_FLOW: string[] = ['Pending', 'Checking', 'Delivered'];
+const RETUR_ORDER_FLOW: string[] = [
   'Pending',
   'Checking',
   'Manager Approval',
@@ -98,8 +98,20 @@ function isLoanOrder(order: Pick<StockOrder, 'requestType'>): boolean {
   return getRequestTypeLabel(order.requestType) === 'PEMINJAMAN';
 }
 
-function getOrderFlow(order: Pick<StockOrder, 'requestType'>): OrderStatus[] {
-  return isReturnOrder(order) ? RETUR_ORDER_FLOW : EA_ORDER_FLOW;
+function getLoanResolutionLabel(order: StockOrder): string {
+  const res = (order as StockOrder & { loanResolution?: string }).loanResolution;
+  const normalized = String(res || '').trim().toUpperCase();
+  if (normalized === 'EA') return 'EA';
+  if (normalized === 'STO') return 'STO';
+  return 'EA / STO';
+}
+
+function getOrderFlow(order: StockOrder): string[] {
+  if (isReturnOrder(order)) return RETUR_ORDER_FLOW;
+  if (isLoanOrder(order)) {
+    return ['Pending', 'Checking', getLoanResolutionLabel(order), 'Delivered'];
+  }
+  return EA_ORDER_FLOW;
 }
 
 function getPortalStatusLabel(order: StockOrder): Exclude<TrackStatusFilter, 'All'> {
@@ -110,8 +122,13 @@ function getPortalStatusLabel(order: StockOrder): Exclude<TrackStatusFilter, 'Al
 }
 
 function getPortalStepIndex(order: StockOrder): number {
+  if (isLoanOrder(order)) {
+    if (order.status === 'Delivered') return 3;
+    if (order.status === 'Checking') return 1;
+    return 0;
+  }
   const flow = getOrderFlow(order);
-  const idx = flow.indexOf(getPortalStatusLabel(order) as OrderStatus);
+  const idx = flow.indexOf(getPortalStatusLabel(order));
   return idx >= 0 ? idx : 0;
 }
 
@@ -995,7 +1012,7 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
                     {requestType === 'RETUR'
                       ? 'After submitting, your RETUR order moves through Pending, Checking, Manager Approval, and Delivered. Upload your approval evidence photo in Track Orders for warehouse review.'
                       : isLoanOrder({ requestType })
-                        ? 'After submitting, your Peminjaman order moves through Pending, Checking, and Delivered. Cantumkan durasi/keperluan peminjaman di Delivery Instructions.'
+                        ? 'After submitting, your Peminjaman order moves through Pending, Checking, EA/STO resolution, and Delivered/Cancelled. Cantumkan durasi/keperluan peminjaman di Delivery Instructions.'
                         : 'After submitting, your EA order moves through Pending, Checking, and Delivered.'}
                   </p>
 
@@ -1101,7 +1118,7 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
                   {isReturnOrder(recentOrder)
                     ? 'Your RETUR order is now Pending warehouse checking. Upload your approval evidence photo below for the Manager Approval step, and optionally notify the warehouse team on WhatsApp.'
                     : isLoanOrder(recentOrder)
-                      ? 'Your Peminjaman order is now Pending warehouse checking and will move through Checking to Delivered. Optionally notify the warehouse team on WhatsApp.'
+                      ? 'Your Peminjaman order is now Pending warehouse checking and will move through Checking, EA/STO resolution, and Delivered/Cancelled. Optionally notify the warehouse team on WhatsApp.'
                       : 'Your EA order is now Pending warehouse checking and will move through Checking to Delivered. Optionally notify the warehouse team on WhatsApp.'}
                 </p>
               </div>
@@ -1363,6 +1380,7 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
               ) : (
                 visibleStoreOrders.map((order) => {
                   const hasReturnFlow = isReturnOrder(order);
+                  const hasLoanFlow = isLoanOrder(order);
                   const orderFlow = getOrderFlow(order);
                   const portalStatus = getPortalStatusLabel(order);
                   const stepIdx = getPortalStepIndex(order);
@@ -1429,7 +1447,7 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
                       ) : (
                         <div
                           className={`pt-4 grid gap-3 sm:gap-2 ${
-                            hasReturnFlow
+                            hasReturnFlow || hasLoanFlow
                               ? 'grid-cols-2 sm:grid-cols-4'
                               : 'grid-cols-1 sm:grid-cols-3'
                           }`}
