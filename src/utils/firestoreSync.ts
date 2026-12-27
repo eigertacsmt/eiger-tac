@@ -190,6 +190,10 @@ export async function deleteInventoryItemFromCloud(itemId: string): Promise<void
   await remove(ref(rtdb, `${INVENTORY_PATH}/${sanitizeKey(itemId)}`));
 }
 
+export async function clearInventoryFromCloud(): Promise<void> {
+  await remove(ref(rtdb, INVENTORY_PATH));
+}
+
 export async function syncInventoryBatchToCloud(items: InventoryItem[]): Promise<void> {
   if (items.length === 0) return;
   const updates: Record<string, unknown> = {};
