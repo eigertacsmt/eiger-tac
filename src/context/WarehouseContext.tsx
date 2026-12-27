@@ -47,6 +47,7 @@ import {
   saveInventoryItemToCloud,
   deleteInventoryItemFromCloud,
   syncInventoryBatchToCloud,
+  clearInventoryFromCloud,
   saveOrderToCloud,
   deleteOrderFromCloud,
   saveStoreToCloud,
@@ -1819,7 +1820,14 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
   const clearAllInventory = useCallback(() => {
     const now = new Date().toISOString();
     setState((prev) => ({ ...prev, inventory: [], lastSyncedAt: now }));
-    notify('Inventory cleared locally', undefined, 'warning');
+    clearInventoryFromCloud()
+      .then(() => {
+        notify('Inventory cleared from RTDB', undefined, 'warning');
+      })
+      .catch((err) => {
+        console.error('[RTDB] clearInventoryFromCloud:', err);
+        notify('Cleared locally (RTDB failed)', 'Cek login admin & rules inventory.', 'error');
+      });
   }, [notify]);
 
   const clearStockMovements = useCallback(() => {
