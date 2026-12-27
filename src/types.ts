@@ -23,6 +23,34 @@ export type LoanResolutionType = 'EA' | 'STO';
 
 export type EvidenceStatus = 'Pending Review' | 'Valid' | 'Invalid';
 
+export type StockMovementDirection = 'IN' | 'OUT';
+
+export type StockMovementSource =
+  | 'ORDER_DELIVERED'
+  | 'ORDER_CANCELLED_RESTORE'
+  | 'ORDER_DECLINED_RESTORE'
+  | 'ORDER_ERASED_RESTORE'
+  | 'MANUAL_ADJUSTMENT'
+  | 'MANUAL_ADD_SKU';
+
+export interface StockMovementLog {
+  id: string;
+  timestamp: string;
+  direction: StockMovementDirection;
+  source: StockMovementSource;
+  sku: string;
+  itemName: string;
+  unit: string;
+  qty: number;
+  previousQty: number;
+  newQty: number;
+  reference?: string;
+  storeCode?: string;
+  storeName?: string;
+  note?: string;
+  actor: string;
+}
+
 export interface InventoryItem {
   id: string;
   sku: string;
