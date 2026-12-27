@@ -433,6 +433,16 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
     safeTrackPage * trackPageSize
   );
 
+  const handleStoreChange = (storeId: string) => {
+    setActiveStoreId(storeId);
+    setSiteBubbleDismissed(false);
+    setTrackTypeFilter('All');
+    setTrackStatusFilter('All');
+    setTrackPage(1);
+    setCart({});
+    setRecentOrder(null);
+  };
+
   const setItemQty = (sku: string, qty: number, maxStock: number) => {
     if (isSiteCodeMissing) {
       setSiteBubbleDismissed(false);
@@ -531,13 +541,7 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
         <RegisterStoreModal
           open={registerStoreOpen}
           onClose={() => setRegisterStoreOpen(false)}
-          onRegistered={(created) => {
-            setActiveStoreId(created.id);
-            setSiteBubbleDismissed(false);
-            setTrackPage(1);
-            setCart({});
-            setRecentOrder(null);
-          }}
+          onRegistered={(created) => handleStoreChange(created.id)}
         />
         {tab === 'order' && (
           <SiteCodeBubble
@@ -582,13 +586,7 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
                 id="portal-store-select"
                 stores={stores}
                 selectedStore={selectedStore}
-                onSelect={(storeId) => {
-                  setActiveStoreId(storeId);
-                  setSiteBubbleDismissed(false);
-                  setTrackPage(1);
-                  setCart({});
-                  setRecentOrder(null);
-                }}
+                onSelect={handleStoreChange}
               />
               {tab === 'order' && (
                 <SiteCodeBubble
@@ -1403,6 +1401,11 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
                             >
                               {getRequestTypeLabel(order.requestType)}
                             </span>
+                            {hasLoanFlow && (
+                              <span className="px-2 py-0.5 text-[10px] font-semibold rounded border bg-slate-900 text-white border-slate-900">
+                                {getLoanResolutionLabel(order)}
+                              </span>
+                            )}
                             <span
                               className={`text-xs font-semibold ${getOrderStatusTextColor(
                                 portalStatus as OrderStatus
@@ -1739,13 +1742,7 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
       <RegisterStoreModal
         open={registerStoreOpen}
         onClose={() => setRegisterStoreOpen(false)}
-        onRegistered={(created) => {
-          setActiveStoreId(created.id);
-          setSiteBubbleDismissed(false);
-          setTrackPage(1);
-          setCart({});
-          setRecentOrder(null);
-        }}
+        onRegistered={(created) => handleStoreChange(created.id)}
       />
 
       {/* Indonesian Portal Usage Guide Modal */}
