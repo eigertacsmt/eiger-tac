@@ -43,6 +43,7 @@ import {
   subscribeOrders,
   subscribeStores,
   subscribeSettings,
+  subscribeStockMovements,
   saveInventoryItemToCloud,
   deleteInventoryItemFromCloud,
   syncInventoryBatchToCloud,
@@ -52,6 +53,8 @@ import {
   deleteStoreFromCloud,
   syncStoresBatchToCloud,
   saveSettingsToCloud,
+  syncStockMovementsBatchToCloud,
+  clearStockMovementsFromCloud,
 } from '../utils/firestoreSync';
 import { showNewOrderNotification } from '../utils/desktopNotifications';
 
@@ -365,6 +368,9 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
         timestamp: ts,
       }));
       setStockMovements((prev) => [...created, ...prev].slice(0, MAX_MOVEMENT_LOGS));
+      syncStockMovementsBatchToCloud(created).catch((err) =>
+        console.error('[RTDB] syncStockMovementsBatchToCloud:', err)
+      );
     },
     []
   );
@@ -432,7 +438,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
     if (changed) persistNotifiedOrderIds(notifiedOrderIdsRef.current);
   }, [state.orders, state.stores]);
 
-  // Real-time RTDB listeners for inventory, orders, stores & settings across devices
+  // Real-time RTDB listeners for inventory, orders, stores, settings & stock movements across devices
   useEffect(() => {
     const unsubInv = subscribeInventory(
       (remoteInventory) => {
@@ -540,11 +546,34 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
       }
     );
 
+    const unsubMovements = subscribeStockMovements(
+      (remoteMovements) => {
+        setStockMovements((prev) => {
+          const byId = new Map<string, StockMovementLog>();
+          for (const m of prev) byId.set(m.id, m);
+          for (const m of remoteMovements) byId.set(m.id, m);
+          return Array.from(byId.values())
+            .sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''))
+            .slice(0, MAX_MOVEMENT_LOGS);
+        });
+      },
+      (err) => {
+        const code =
+          typeof err === 'object' && err !== null && 'code' in err
+            ? String((err as { code?: unknown }).code)
+            : '';
+        if (code === 'permission-denied') {
+          notify('RTDB read blocked', 'Periksa aturan baca stock_movements.', 'warning');
+        }
+      }
+    );
+
     return () => {
       unsubInv();
       unsubOrders();
       unsubStores();
       unsubSettings();
+      unsubMovements();
     };
   }, [notify]);
 
@@ -1800,6 +1829,9 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // Ignore storage errors
     }
+    clearStockMovementsFromCloud().catch((err) =>
+      console.error('[RTDB] clearStockMovementsFromCloud:', err)
+    );
     notify('Movement history cleared', undefined, 'info');
   }, [notify]);
 
@@ -2044,6 +2076,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
     localStorage.removeItem(MOVEMENTS_STORAGE_KEY);
     setState(fresh);
     setStockMovements([]);
+    clearStockMovementsFromCloud().catch(console.error);
     if (!hasSeededCloudRef.current) {
       syncInventoryBatchToCloud(fresh.inventory).catch(console.error);
       syncStoresBatchToCloud(fresh.stores).catch(console.error);
