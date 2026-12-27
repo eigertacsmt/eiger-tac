@@ -17,7 +17,7 @@ export type OrderStatus =
 
 export type OrderPriority = 'Standard' | 'Urgent';
 
-export type RequestType = 'EA' | 'RETUR';
+export type RequestType = 'EA' | 'RETUR' | 'PEMINJAMAN';
 
 export type EvidenceStatus = 'Pending Review' | 'Valid' | 'Invalid';
 
