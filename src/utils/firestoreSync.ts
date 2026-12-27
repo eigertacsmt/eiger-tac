@@ -10,6 +10,7 @@ import {
 import { rtdb } from '../firebase';
 import type {
   InventoryItem,
+  StockMovementLog,
   StockOrder,
   StoreBranch,
   WarehouseSettings,
@@ -19,7 +20,9 @@ const INVENTORY_PATH = 'inventory';
 const ORDERS_PATH = 'orders';
 const STORES_PATH = 'stores';
 const SETTINGS_PATH = 'settings/warehouse';
+const STOCK_MOVEMENTS_PATH = 'stock_movements';
 
+const MAX_CLOUD_MOVEMENTS = 500;
 // Batas aman string base64/data URL di RTDB agar tidak membengkakkan Downloads
 const MAX_INLINE_DATA_URL_CHARS = 120_000;
 
@@ -145,6 +148,32 @@ export function subscribeSettings(
   );
 }
 
+export function subscribeStockMovements(
+  onData: (movements: StockMovementLog[]) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  return onValue(
+    ref(rtdb, STOCK_MOVEMENTS_PATH),
+    (snapshot) => {
+      const val = snapshot.val() as Record<string, StockMovementLog> | null;
+      if (!val) {
+        onData([]);
+        return;
+      }
+      const list = Object.entries(val).map(([key, data]) => ({
+        ...data,
+        id: data.id || key,
+      }));
+      list.sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''));
+      onData(list.slice(0, MAX_CLOUD_MOVEMENTS));
+    },
+    (err) => {
+      console.error('[RTDB] stock_movements listener error:', err);
+      onError?.(err);
+    }
+  );
+}
+
 export async function saveSettingsToCloud(settings: WarehouseSettings): Promise<void> {
   await set(
     ref(rtdb, SETTINGS_PATH),
@@ -207,4 +236,28 @@ export async function syncStoresBatchToCloud(stores: StoreBranch[]): Promise<voi
     updates[`${STORES_PATH}/${docId}`] = stripUndefined({ ...store, id: docId });
   }
   await update(ref(rtdb), updates);
+}
+
+export async function saveStockMovementToCloud(entry: StockMovementLog): Promise<void> {
+  const docId = sanitizeKey(entry.id);
+  await set(
+    ref(rtdb, `${STOCK_MOVEMENTS_PATH}/${docId}`),
+    stripUndefined({ ...entry, id: docId })
+  );
+}
+
+export async function syncStockMovementsBatchToCloud(
+  entries: StockMovementLog[]
+): Promise<void> {
+  if (entries.length === 0) return;
+  const updates: Record<string, unknown> = {};
+  for (const entry of entries.slice(0, MAX_CLOUD_MOVEMENTS)) {
+    const docId = sanitizeKey(entry.id);
+    updates[`${STOCK_MOVEMENTS_PATH}/${docId}`] = stripUndefined({ ...entry, id: docId });
+  }
+  await update(ref(rtdb), updates);
+}
+
+export async function clearStockMovementsFromCloud(): Promise<void> {
+  await remove(ref(rtdb, STOCK_MOVEMENTS_PATH));
 }
