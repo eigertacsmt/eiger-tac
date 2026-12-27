@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { ORDER_FLOW, OrderStatus, RequestType, StockOrder } from '../types';
 import { useAuth } from '../context/AuthContext';
-import { useWarehouse } from '../context/WarehouseContext';
+import { LoanResolutionType, useWarehouse } from '../context/WarehouseContext';
 import {
   formatCurrency,
   formatTimestamp,
@@ -40,20 +40,32 @@ type FlowStage = Exclude<OrderStatus, 'Cancelled' | 'Declined'>;
 
 const EA_FLOW: FlowStage[] = ['Pending', 'Checking', 'Delivered'];
 
-function getRequestTypeLabel(type?: RequestType): RequestType {
-  return type === 'RETUR' ? 'RETUR' : 'EA';
+function getRequestTypeLabel(type?: RequestType | string): RequestType {
+  const normalized = String(type || '').trim().toUpperCase();
+  if (normalized === 'RETUR') return 'RETUR';
+  if (normalized === 'PEMINJAMAN' || normalized === 'LOAN') return 'PEMINJAMAN';
+  return 'EA';
 }
 
-function getRequestTypeBadgeClass(type?: RequestType): string {
-  return getRequestTypeLabel(type) === 'RETUR'
-    ? 'bg-rose-50 text-rose-700 border-rose-200'
-    : 'bg-amber-50 text-amber-800 border-amber-200';
+function getRequestTypeBadgeClass(type?: RequestType | string): string {
+  const label = getRequestTypeLabel(type);
+  if (label === 'RETUR') return 'bg-rose-50 text-rose-700 border-rose-200';
+  if (label === 'PEMINJAMAN') return 'bg-indigo-50 text-indigo-700 border-indigo-200';
+  return 'bg-amber-50 text-amber-800 border-amber-200';
+}
+
+function getLoanResolutionLabel(resolution?: LoanResolutionType): string {
+  const normalized = String(resolution || '').trim().toUpperCase();
+  if (normalized === 'EA') return 'EA';
+  if (normalized === 'STO') return 'STO';
+  return 'EA / STO';
 }
 
 export function OrderDetailDrawer({ order, onClose, readOnly = false }: OrderDetailDrawerProps) {
   const { isAdmin } = useAuth();
   const {
     updateOrderStatus,
+    setOrderLoanResolution,
     reviewOrderEvidence,
     updateOrderItemQuantities,
     updateOrderNumber,
@@ -79,7 +91,13 @@ export function OrderDetailDrawer({ order, onClose, readOnly = false }: OrderDet
 
   const requestType = getRequestTypeLabel(order.requestType);
   const isReturn = requestType === 'RETUR';
+  const isLoan = requestType === 'PEMINJAMAN';
+  const loanResolution = order.loanResolution;
+  const canDeliverLoan = loanResolution === 'EA' || loanResolution === 'STO';
+  const isLoanChecking = isLoan && order.status === 'Checking';
+
   const activeFlow: FlowStage[] = isReturn ? [...ORDER_FLOW] : EA_FLOW;
+  const loanFlowSteps = ['Pending', 'Checking', getLoanResolutionLabel(loanResolution), 'Delivered'];
 
   const canAdjustQty =
     !readOnly &&
@@ -118,8 +136,18 @@ export function OrderDetailDrawer({ order, onClose, readOnly = false }: OrderDet
       ? activeFlow[currentStepIdx + 1]
       : null;
 
+  const loanStepIdx =
+    order.status === 'Delivered'
+      ? 3
+      : order.status === 'Checking'
+        ? canDeliverLoan
+          ? 2
+          : 1
+        : 0;
+
   const handleAdvance = () => {
     if (!nextStatus) return;
+    if (isLoanChecking && !canDeliverLoan) return;
     updateOrderStatus(
       order.id,
       nextStatus,
@@ -138,7 +166,12 @@ export function OrderDetailDrawer({ order, onClose, readOnly = false }: OrderDet
   };
 
   const handleCancel = () => {
-    updateOrderStatus(order.id, 'Cancelled', note || 'Order cancelled by warehouse.');
+    const suffix = loanResolution ? ` [${loanResolution}]` : '';
+    updateOrderStatus(
+      order.id,
+      'Cancelled',
+      note || `Peminjaman dibatalkan oleh warehouse${suffix}.`
+    );
     setConfirmAction(null);
     setNote('');
   };
@@ -238,6 +271,11 @@ export function OrderDetailDrawer({ order, onClose, readOnly = false }: OrderDet
                 >
                   {requestType}
                 </span>
+                {isLoan && (
+                  <span className="px-1.5 py-0.5 text-[10px] font-semibold rounded border bg-slate-900 text-white border-slate-900">
+                    {getLoanResolutionLabel(loanResolution)}
+                  </span>
+                )}
                 {!readOnly && (
                   <button
                     type="button"
@@ -282,7 +320,11 @@ export function OrderDetailDrawer({ order, onClose, readOnly = false }: OrderDet
             <div className="flex items-center justify-between gap-2 mb-4">
               <h3 className="text-xs font-semibold text-slate-500">Fulfillment Progress</h3>
               <span className="text-[11px] text-slate-400">
-                {isReturn ? '4-step RETUR flow' : '3-step EA flow'}
+                {isReturn
+                  ? '4-step RETUR flow'
+                  : isLoan
+                    ? '4-step Peminjaman flow'
+                    : '3-step EA flow'}
               </span>
             </div>
             {order.status === 'Declined' ? (
@@ -300,6 +342,48 @@ export function OrderDetailDrawer({ order, onClose, readOnly = false }: OrderDet
               <p className="text-sm font-medium text-red-700">
                 This order was cancelled. Any reserved warehouse inventory has been restored.
               </p>
+            ) : isLoan ? (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {loanFlowSteps.map((step, idx) => {
+                  const completed = idx < loanStepIdx;
+                  const active = idx === loanStepIdx;
+                  return (
+                    <div key={`${step}-${idx}`} className="flex flex-col items-start">
+                      <div className="w-full flex items-center gap-1.5 mb-2">
+                        <div
+                          className={`w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-medium shrink-0 ${
+                            completed
+                              ? 'bg-emerald-600 text-white'
+                              : active
+                                ? 'bg-blue-700 text-white'
+                                : 'bg-slate-100 text-slate-500 border border-slate-300'
+                          }`}
+                        >
+                          {completed ? <Check className="w-3 h-3" /> : idx + 1}
+                        </div>
+                        {idx < loanFlowSteps.length - 1 && (
+                          <div
+                            className={`h-px flex-1 ${
+                              completed ? 'bg-emerald-600' : 'bg-slate-200'
+                            }`}
+                          />
+                        )}
+                      </div>
+                      <span
+                        className={`text-xs leading-tight ${
+                          active
+                            ? 'font-semibold text-slate-900'
+                            : completed
+                              ? 'font-medium text-emerald-700'
+                              : 'text-slate-400'
+                        }`}
+                      >
+                        {step}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
             ) : (
               <div
                 className={`grid grid-cols-2 ${
@@ -379,7 +463,9 @@ export function OrderDetailDrawer({ order, onClose, readOnly = false }: OrderDet
 
             {!isReturn ? (
               <p className="text-xs text-slate-500">
-                Not required for EA orders. EA requests proceed directly from Checking to Delivered.
+                {isLoan
+                  ? 'Not required for Peminjaman orders. Select EA or STO during Checking before marking Delivered.'
+                  : 'Not required for EA orders. EA requests proceed directly from Checking to Delivered.'}
               </p>
             ) : !order.approvalEvidenceImageUrl ? (
               <p className="text-xs text-slate-500">
@@ -475,6 +561,44 @@ export function OrderDetailDrawer({ order, onClose, readOnly = false }: OrderDet
                 <h3 className="text-xs font-semibold text-slate-700 mb-3">
                   Update Fulfillment Status
                 </h3>
+
+                {isLoanChecking && (
+                  <div className="mb-3 p-3 rounded-md bg-indigo-50/70 border border-indigo-200 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-indigo-950">
+                        Resolusi Peminjaman (Wajib sebelum Delivered)
+                      </span>
+                      <span className="text-[11px] font-mono text-indigo-700">
+                        {loanResolution ? `Dipilih: ${loanResolution}` : 'Belum dipilih'}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setOrderLoanResolution(order.id, 'EA')}
+                        className={`px-3 py-1.5 text-xs font-semibold rounded-md border cursor-pointer ${
+                          loanResolution === 'EA'
+                            ? 'bg-indigo-700 text-white border-indigo-700'
+                            : 'bg-white text-indigo-700 border-indigo-300 hover:bg-indigo-50'
+                        }`}
+                      >
+                        EA
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setOrderLoanResolution(order.id, 'STO')}
+                        className={`px-3 py-1.5 text-xs font-semibold rounded-md border cursor-pointer ${
+                          loanResolution === 'STO'
+                            ? 'bg-amber-700 text-white border-amber-700'
+                            : 'bg-white text-amber-800 border-amber-300 hover:bg-amber-50'
+                        }`}
+                      >
+                        STO
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {nextStatus === 'Delivered' && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
                     <div>
@@ -526,8 +650,14 @@ export function OrderDetailDrawer({ order, onClose, readOnly = false }: OrderDet
                         {nextStatus && (
                           <button
                             type="button"
+                            disabled={isLoanChecking && !canDeliverLoan}
                             onClick={handleAdvance}
-                            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-blue-700 rounded-md hover:bg-blue-800 transition-colors cursor-pointer"
+                            title={
+                              isLoanChecking && !canDeliverLoan
+                                ? 'Pilih EA atau STO terlebih dahulu'
+                                : undefined
+                            }
+                            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-blue-700 rounded-md hover:bg-blue-800 disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed transition-colors cursor-pointer"
                           >
                             Advance to {nextStatus}
                             <ArrowRight className="w-3.5 h-3.5" />
@@ -871,3 +1001,6 @@ export function OrderDetailDrawer({ order, onClose, readOnly = false }: OrderDet
     </div>
   );
 }
+```[cite: 7]
+
+Setelah di-paste, jalankan `npx tsc --noEmit && npm run build`, *deploy* ulang, lalu tekan **Ctrl+Shift+R** di browser.
