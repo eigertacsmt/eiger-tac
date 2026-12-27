@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Bell, Search, Trash2, Volume2 } from 'lucide-react';
 import { EvidenceStatus, ORDER_FLOW, OrderStatus, RequestType, StockOrder } from '../types';
-import { useWarehouse } from '../context/WarehouseContext';
+import { LoanResolutionType, useWarehouse } from '../context/WarehouseContext';
 import {
   clearUnreadOrdersCount,
   getUnreadOrdersCount,
@@ -36,6 +36,10 @@ type StatusFilter = 'All' | OrderStatus;
 type TypeFilter = 'All' | RequestType;
 type EvidenceFilter = 'All' | EvidenceStatus | 'Missing';
 
+type OrderWithResolution = StockOrder & {
+  loanResolution?: LoanResolutionType;
+};
+
 const FILTER_TABS: StatusFilter[] = [
   'All',
   'Pending',
@@ -52,19 +56,40 @@ const EA_FLOW: Exclude<OrderStatus, 'Cancelled' | 'Declined'>[] = [
   'Delivered',
 ];
 
-function getRequestTypeLabel(type?: RequestType): RequestType {
-  return type === 'RETUR' ? 'RETUR' : 'EA';
+function getRequestTypeLabel(type?: RequestType | string): RequestType {
+  const normalized = String(type || '').trim().toUpperCase();
+  if (normalized === 'RETUR') return 'RETUR';
+  if (normalized === 'PEMINJAMAN' || normalized === 'LOAN') return 'PEMINJAMAN';
+  return 'EA';
 }
 
-function getRequestTypeBadgeClass(type?: RequestType): string {
-  return getRequestTypeLabel(type) === 'RETUR'
-    ? 'bg-rose-50 text-rose-700 border-rose-200'
-    : 'bg-amber-50 text-amber-800 border-amber-200';
+function isLoanOrder(order: Pick<StockOrder, 'requestType'>): boolean {
+  return getRequestTypeLabel(order.requestType) === 'PEMINJAMAN';
+}
+
+function getRequestTypeBadgeClass(type?: RequestType | string): string {
+  const label = getRequestTypeLabel(type);
+  if (label === 'RETUR') return 'bg-rose-50 text-rose-700 border-rose-200';
+  if (label === 'PEMINJAMAN') return 'bg-indigo-50 text-indigo-700 border-indigo-200';
+  return 'bg-amber-50 text-amber-800 border-amber-200';
+}
+
+function getLoanResolutionBadgeClass(resolution?: LoanResolutionType): string {
+  if (resolution === 'EA') return 'bg-indigo-700 text-white border-indigo-700';
+  if (resolution === 'STO') return 'bg-amber-700 text-white border-amber-700';
+  return 'bg-slate-100 text-slate-600 border-slate-300';
 }
 
 export function OrdersView({ onSelectOrder }: OrdersViewProps) {
-  const { orders, stores, settings, updateOrderStatus, eraseOrder, eraseAllOrders } =
-    useWarehouse();
+  const {
+    orders,
+    stores,
+    settings,
+    updateOrderStatus,
+    setOrderLoanResolution,
+    eraseOrder,
+    eraseAllOrders,
+  } = useWarehouse();
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('All');
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('All');
   const [storeFilter, setStoreFilter] = useState<string>('All');
@@ -103,18 +128,22 @@ export function OrdersView({ onSelectOrder }: OrdersViewProps) {
   const countByType = useMemo(() => {
     let ea = 0;
     let retur = 0;
+    let peminjaman = 0;
     for (const o of orders) {
-      if (getRequestTypeLabel(o.requestType) === 'RETUR') retur += 1;
+      const label = getRequestTypeLabel(o.requestType);
+      if (label === 'RETUR') retur += 1;
+      else if (label === 'PEMINJAMAN') peminjaman += 1;
       else ea += 1;
     }
-    return { All: orders.length, EA: ea, RETUR: retur };
+    return { All: orders.length, EA: ea, RETUR: retur, PEMINJAMAN: peminjaman };
   }, [orders]);
 
   const filteredOrders = useMemo(() => {
     const q = query.trim().toLowerCase();
     return orders.filter((ord) => {
+      const ordWithRes = ord as OrderWithResolution;
       const ordType = getRequestTypeLabel(ord.requestType);
-      if (typeFilter !== 'All' && ordType !== typeFilter) return false;
+      if (typeFilter !== 'All' && ordType !== getRequestTypeLabel(typeFilter)) return false;
       if (statusFilter !== 'All' && ord.status !== statusFilter) return false;
       if (storeFilter !== 'All' && ord.storeId !== storeFilter) return false;
       if (evidenceFilter !== 'All') {
@@ -132,6 +161,7 @@ export function OrdersView({ onSelectOrder }: OrdersViewProps) {
       return (
         ord.orderNumber.toLowerCase().includes(q) ||
         ordType.toLowerCase().includes(q) ||
+        (ordWithRes.loanResolution || '').toLowerCase().includes(q) ||
         ord.storeName.toLowerCase().includes(q) ||
         ord.storeCode.toLowerCase().includes(q) ||
         ord.items.some(
@@ -163,10 +193,15 @@ export function OrdersView({ onSelectOrder }: OrdersViewProps) {
   }, [orders]);
 
   const getNextStatus = (order: StockOrder): OrderStatus | null => {
-    const flow = getRequestTypeLabel(order.requestType) === 'RETUR' ? ORDER_FLOW : EA_FLOW;
-    const idx = flow.indexOf(order.status as Exclude<OrderStatus, 'Cancelled' | 'Declined'>);
-    if (idx === -1 || idx >= flow.length - 1) return null;
-    return flow[idx + 1];
+    const type = getRequestTypeLabel(order.requestType);
+    if (type === 'RETUR') {
+      const idx = ORDER_FLOW.indexOf(order.status as Exclude<OrderStatus, 'Cancelled' | 'Declined'>);
+      if (idx === -1 || idx >= ORDER_FLOW.length - 1) return null;
+      return ORDER_FLOW[idx + 1];
+    }
+    const idx = EA_FLOW.indexOf(order.status as Exclude<OrderStatus, 'Cancelled' | 'Declined'>);
+    if (idx === -1 || idx >= EA_FLOW.length - 1) return null;
+    return EA_FLOW[idx + 1];
   };
 
   const hasActiveFilters =
@@ -186,6 +221,9 @@ export function OrdersView({ onSelectOrder }: OrdersViewProps) {
     setDateRange(DEFAULT_DATE_RANGE);
     setCurrentPage(1);
   };
+
+  const hideManagerApprovalTab =
+    typeFilter === 'EA' || getRequestTypeLabel(typeFilter) === 'PEMINJAMAN';
 
   return (
     <div className="space-y-5">
@@ -324,6 +362,11 @@ export function OrdersView({ onSelectOrder }: OrdersViewProps) {
                 { id: 'All', label: 'All Types', count: countByType.All },
                 { id: 'EA', label: 'EA', count: countByType.EA },
                 { id: 'RETUR', label: 'RETUR', count: countByType.RETUR },
+                {
+                  id: 'PEMINJAMAN' as RequestType,
+                  label: 'Peminjaman',
+                  count: countByType.PEMINJAMAN,
+                },
               ] as { id: TypeFilter; label: string; count: number }[]
             ).map((t) => {
               const active = typeFilter === t.id;
@@ -333,7 +376,10 @@ export function OrdersView({ onSelectOrder }: OrdersViewProps) {
                   type="button"
                   onClick={() => {
                     setTypeFilter(t.id);
-                    if (t.id === 'EA' && statusFilter === 'Manager Approval') {
+                    if (
+                      (t.id === 'EA' || getRequestTypeLabel(t.id) === 'PEMINJAMAN') &&
+                      statusFilter === 'Manager Approval'
+                    ) {
                       setStatusFilter('All');
                     }
                     setCurrentPage(1);
@@ -354,7 +400,7 @@ export function OrdersView({ onSelectOrder }: OrdersViewProps) {
           </div>
 
           <div className="inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg shrink-0">
-            {FILTER_TABS.filter((tab) => !(typeFilter === 'EA' && tab === 'Manager Approval')).map(
+            {FILTER_TABS.filter((tab) => !(hideManagerApprovalTab && tab === 'Manager Approval')).map(
               (tab) => {
                 const active = statusFilter === tab;
                 return (
@@ -419,15 +465,21 @@ export function OrdersView({ onSelectOrder }: OrdersViewProps) {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {visibleOrders.map((order) => {
+                  const ordWithRes = order as OrderWithResolution;
                   const ordType = getRequestTypeLabel(order.requestType);
+                  const isLoan = isLoanOrder(order);
+                  const loanResolution = ordWithRes.loanResolution;
                   const next = getNextStatus(order);
+                  const isLoanChecking = isLoan && order.status === 'Checking';
+                  const canDeliverLoan = loanResolution === 'EA' || loanResolution === 'STO';
+
                   return (
                     <tr
                       key={order.id}
                       className="hover:bg-slate-50/80 transition-colors"
                     >
                       <td className="py-3 px-6 whitespace-nowrap">
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
                           <button
                             type="button"
                             onClick={() => handleOpenOrder(order.id)}
@@ -442,6 +494,15 @@ export function OrdersView({ onSelectOrder }: OrdersViewProps) {
                           >
                             {ordType}
                           </span>
+                          {isLoan && loanResolution && (
+                            <span
+                              className={`px-1.5 py-0.5 text-[10px] font-semibold rounded border ${getLoanResolutionBadgeClass(
+                                loanResolution
+                              )}`}
+                            >
+                              {loanResolution}
+                            </span>
+                          )}
                         </div>
                         {order.priority === 'Urgent' && (
                           <div className="text-[11px] font-medium text-red-700">Urgent</div>
@@ -484,7 +545,7 @@ export function OrdersView({ onSelectOrder }: OrdersViewProps) {
                           </button>
                         ) : (
                           <span className="text-slate-400">
-                            {ordType === 'EA' ? 'Not required' : 'No photo'}
+                            {ordType === 'EA' || isLoan ? 'Not required' : 'No photo'}
                           </span>
                         )}
                       </td>
@@ -497,26 +558,81 @@ export function OrdersView({ onSelectOrder }: OrdersViewProps) {
                         {formatTimestamp(order.updatedAt)}
                       </td>
                       <td className="py-3 px-6 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-2">
-                          {next && (
-                            <button
-                              type="button"
-                              onClick={() => updateOrderStatus(order.id, next)}
-                              className="px-2.5 py-1.5 text-xs font-medium text-white bg-blue-700 rounded-md hover:bg-blue-800 transition-colors whitespace-nowrap cursor-pointer"
-                            >
-                              {next}
-                            </button>
-                          )}
-                          {(order.status === 'Pending' ||
-                            order.status === 'Checking' ||
-                            order.status === 'Manager Approval') && (
-                            <button
-                              type="button"
-                              onClick={() => setDecliningOrder(order)}
-                              className="px-2.5 py-1.5 text-xs font-medium text-red-700 bg-white border border-red-200 rounded-md hover:bg-red-50 transition-colors whitespace-nowrap cursor-pointer"
-                            >
-                              Decline
-                            </button>
+                        <div className="inline-flex items-center gap-1.5 flex-wrap justify-end">
+                          {isLoanChecking ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => setOrderLoanResolution(order.id, 'EA')}
+                                className={`px-2 py-1 text-[11px] font-semibold rounded border cursor-pointer ${
+                                  loanResolution === 'EA'
+                                    ? 'bg-indigo-700 text-white border-indigo-700'
+                                    : 'bg-white text-indigo-700 border-indigo-300 hover:bg-indigo-50'
+                                }`}
+                              >
+                                EA
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setOrderLoanResolution(order.id, 'STO')}
+                                className={`px-2 py-1 text-[11px] font-semibold rounded border cursor-pointer ${
+                                  loanResolution === 'STO'
+                                    ? 'bg-amber-700 text-white border-amber-700'
+                                    : 'bg-white text-amber-800 border-amber-300 hover:bg-amber-50'
+                                }`}
+                              >
+                                STO
+                              </button>
+                              <button
+                                type="button"
+                                disabled={!canDeliverLoan}
+                                onClick={() => updateOrderStatus(order.id, 'Delivered')}
+                                title={
+                                  canDeliverLoan
+                                    ? 'Selesaikan sebagai Delivered'
+                                    : 'Pilih EA atau STO terlebih dahulu'
+                                }
+                                className="px-2.5 py-1.5 text-xs font-medium text-white bg-emerald-700 rounded-md hover:bg-emerald-800 disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed transition-colors whitespace-nowrap cursor-pointer"
+                              >
+                                Delivered
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateOrderStatus(
+                                    order.id,
+                                    'Cancelled',
+                                    'Peminjaman dibatalkan saat tahap Checking.'
+                                  )
+                                }
+                                className="px-2.5 py-1.5 text-xs font-medium text-rose-700 bg-white border border-rose-200 rounded-md hover:bg-rose-50 transition-colors whitespace-nowrap cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              {next && (
+                                <button
+                                  type="button"
+                                  onClick={() => updateOrderStatus(order.id, next)}
+                                  className="px-2.5 py-1.5 text-xs font-medium text-white bg-blue-700 rounded-md hover:bg-blue-800 transition-colors whitespace-nowrap cursor-pointer"
+                                >
+                                  {next}
+                                </button>
+                              )}
+                              {(order.status === 'Pending' ||
+                                order.status === 'Checking' ||
+                                order.status === 'Manager Approval') && (
+                                <button
+                                  type="button"
+                                  onClick={() => setDecliningOrder(order)}
+                                  className="px-2.5 py-1.5 text-xs font-medium text-red-700 bg-white border border-red-200 rounded-md hover:bg-red-50 transition-colors whitespace-nowrap cursor-pointer"
+                                >
+                                  Decline
+                                </button>
+                              )}
+                            </>
                           )}
                           <button
                             type="button"
