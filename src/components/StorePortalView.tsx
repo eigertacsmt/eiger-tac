@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Search,
   Plus,
@@ -59,6 +59,8 @@ type TrackPriorityFilter = 'All' | OrderPriority;
 type TrackAdjustedFilter = 'All' | 'Adjusted';
 type TrackSort = 'newest' | 'oldest' | 'value-desc' | 'value-asc' | 'units-desc';
 
+const LOAN_ALLOWED_SITE_CODES = new Set(['2002', '2462']);
+
 const EA_ORDER_FLOW: OrderStatus[] = ['Pending', 'Checking', 'Delivered'];
 const RETUR_ORDER_FLOW: OrderStatus[] = [
   'Pending',
@@ -77,12 +79,23 @@ const TRACK_STATUS_TABS: TrackStatusFilter[] = [
   'Cancelled',
 ];
 
-function getRequestTypeLabel(type?: RequestType): string {
-  return type === 'RETUR' ? 'RETUR' : 'EA';
+function isLoanAllowedForStore(code?: string | null): boolean {
+  return LOAN_ALLOWED_SITE_CODES.has((code || '').trim());
+}
+
+function getRequestTypeLabel(type?: RequestType | string): string {
+  const normalized = String(type || '').trim().toUpperCase();
+  if (normalized === 'RETUR') return 'RETUR';
+  if (normalized === 'PEMINJAMAN' || normalized === 'LOAN') return 'PEMINJAMAN';
+  return 'EA';
 }
 
 function isReturnOrder(order: Pick<StockOrder, 'requestType'>): boolean {
   return getRequestTypeLabel(order.requestType) === 'RETUR';
+}
+
+function isLoanOrder(order: Pick<StockOrder, 'requestType'>): boolean {
+  return getRequestTypeLabel(order.requestType) === 'PEMINJAMAN';
 }
 
 function getOrderFlow(order: Pick<StockOrder, 'requestType'>): OrderStatus[] {
@@ -102,10 +115,11 @@ function getPortalStepIndex(order: StockOrder): number {
   return idx >= 0 ? idx : 0;
 }
 
-function getRequestTypeBadgeClass(type?: RequestType): string {
-  return type === 'RETUR'
-    ? 'bg-rose-50 text-rose-700 border-rose-200'
-    : 'bg-amber-50 text-amber-800 border-amber-200';
+function getRequestTypeBadgeClass(type?: RequestType | string): string {
+  const label = getRequestTypeLabel(type);
+  if (label === 'RETUR') return 'bg-rose-50 text-rose-700 border-rose-200';
+  if (label === 'PEMINJAMAN') return 'bg-indigo-50 text-indigo-700 border-indigo-200';
+  return 'bg-amber-50 text-amber-800 border-amber-200';
 }
 
 interface StorePortalViewProps {
@@ -166,6 +180,25 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
     () => stores.find((s) => s.id === activeStoreId) || null,
     [stores, activeStoreId]
   );
+
+  const canUseLoanType = isLoanAllowedForStore(selectedStore?.code);
+
+  const requestTypeOptions = useMemo<{ id: RequestType; label: string }[]>(() => {
+    const base: { id: RequestType; label: string }[] = [
+      { id: 'EA', label: 'EA' },
+      { id: 'RETUR', label: 'RETUR' },
+    ];
+    if (canUseLoanType) {
+      base.push({ id: 'PEMINJAMAN' as RequestType, label: 'Peminjaman' });
+    }
+    return base;
+  }, [canUseLoanType]);
+
+  useEffect(() => {
+    if (!canUseLoanType && getRequestTypeLabel(requestType) === 'PEMINJAMAN') {
+      setRequestType('EA');
+    }
+  }, [canUseLoanType, requestType]);
 
   const normalizedCode = selectedStore?.code?.trim().toLowerCase() || '';
   const isSiteCodeMissing =
@@ -284,15 +317,18 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
   const trackTypeCounts = useMemo(() => {
     let ea = 0;
     let retur = 0;
+    let peminjaman = 0;
     for (const o of storeOrders) {
-      if (isReturnOrder(o)) retur += 1;
+      const label = getRequestTypeLabel(o.requestType);
+      if (label === 'RETUR') retur += 1;
+      else if (label === 'PEMINJAMAN') peminjaman += 1;
       else ea += 1;
     }
-    return { All: storeOrders.length, EA: ea, RETUR: retur };
+    return { All: storeOrders.length, EA: ea, RETUR: retur, PEMINJAMAN: peminjaman };
   }, [storeOrders]);
 
   const visibleStatusTabs = useMemo(() => {
-    if (trackTypeFilter === 'EA') {
+    if (trackTypeFilter === 'EA' || getRequestTypeLabel(trackTypeFilter) === 'PEMINJAMAN') {
       return TRACK_STATUS_TABS.filter((s) => s !== 'Manager Approval');
     }
     return TRACK_STATUS_TABS;
@@ -324,7 +360,9 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
       const portalStatus = getPortalStatusLabel(ord);
       const ordType = getRequestTypeLabel(ord.requestType);
       if (trackStatusFilter !== 'All' && portalStatus !== trackStatusFilter) return false;
-      if (trackTypeFilter !== 'All' && ordType !== trackTypeFilter) return false;
+      if (trackTypeFilter !== 'All' && ordType !== getRequestTypeLabel(trackTypeFilter)) {
+        return false;
+      }
       if (trackPriorityFilter !== 'All' && ord.priority !== trackPriorityFilter) return false;
       if (trackAdjustedFilter === 'Adjusted' && !ord.qtyChangeReason) return false;
       if (!matchesDateRange(ord.createdAt, trackDateRange)) return false;
@@ -428,9 +466,14 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
       return;
     }
     if (!selectedStore || cartLines.length === 0) return;
+    const effectiveRequestType: RequestType =
+      getRequestTypeLabel(requestType) === 'PEMINJAMAN' && !canUseLoanType
+        ? 'EA'
+        : requestType;
+
     const created = placeOrder({
       storeId: selectedStore.id,
-      requestType,
+      requestType: effectiveRequestType,
       priority,
       notes,
       items: cartLines.map(({ sku, name, unit, qty, unitPrice }) => ({
@@ -880,19 +923,18 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
                     <label className="block text-xs font-medium text-slate-600 mb-1.5">
                       Request Type
                     </label>
-                    <div className="grid grid-cols-2 gap-1 p-1 bg-slate-200/70 rounded-md">
-                      {(
-                        [
-                          { id: 'EA', label: 'EA' },
-                          { id: 'RETUR', label: 'RETUR' },
-                        ] as { id: RequestType; label: string }[]
-                      ).map((rt) => (
+                    <div
+                      className={`grid gap-1 p-1 bg-slate-200/70 rounded-md ${
+                        requestTypeOptions.length === 3 ? 'grid-cols-3' : 'grid-cols-2'
+                      }`}
+                    >
+                      {requestTypeOptions.map((rt) => (
                         <button
                           key={rt.id}
                           type="button"
                           onClick={() => setRequestType(rt.id)}
                           className={`py-1.5 text-xs font-medium rounded transition-colors cursor-pointer ${
-                            requestType === rt.id
+                            getRequestTypeLabel(requestType) === getRequestTypeLabel(rt.id)
                               ? 'bg-white text-slate-900 shadow-xs'
                               : 'text-slate-600 hover:text-slate-900'
                           }`}
@@ -952,7 +994,9 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
                   <p className="text-[11px] text-slate-500 leading-snug">
                     {requestType === 'RETUR'
                       ? 'After submitting, your RETUR order moves through Pending, Checking, Manager Approval, and Delivered. Upload your approval evidence photo in Track Orders for warehouse review.'
-                      : 'After submitting, your EA order moves through Pending, Checking, and Delivered.'}
+                      : isLoanOrder({ requestType })
+                        ? 'After submitting, your Peminjaman order moves through Pending, Checking, and Delivered. Cantumkan durasi/keperluan peminjaman di Delivery Instructions.'
+                        : 'After submitting, your EA order moves through Pending, Checking, and Delivered.'}
                   </p>
 
                   <button
@@ -967,7 +1011,9 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
                         ? 'Store Account Paused'
                         : requestType === 'RETUR'
                           ? 'Submit RETUR Order'
-                          : 'Submit EA Order'}
+                          : isLoanOrder({ requestType })
+                            ? 'Submit Peminjaman Order'
+                            : 'Submit EA Order'}
                   </button>
                 </div>
               </>
@@ -1054,7 +1100,9 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
                 <p className="text-xs text-slate-600 mt-0.5">
                   {isReturnOrder(recentOrder)
                     ? 'Your RETUR order is now Pending warehouse checking. Upload your approval evidence photo below for the Manager Approval step, and optionally notify the warehouse team on WhatsApp.'
-                    : 'Your EA order is now Pending warehouse checking and will move through Checking to Delivered. Optionally notify the warehouse team on WhatsApp.'}
+                    : isLoanOrder(recentOrder)
+                      ? 'Your Peminjaman order is now Pending warehouse checking and will move through Checking to Delivered. Optionally notify the warehouse team on WhatsApp.'
+                      : 'Your EA order is now Pending warehouse checking and will move through Checking to Delivered. Optionally notify the warehouse team on WhatsApp.'}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -1208,6 +1256,15 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
                           { id: 'All', label: 'All Types', count: trackTypeCounts.All },
                           { id: 'EA', label: 'EA', count: trackTypeCounts.EA },
                           { id: 'RETUR', label: 'RETUR', count: trackTypeCounts.RETUR },
+                          ...(trackTypeCounts.PEMINJAMAN > 0 || canUseLoanType
+                            ? [
+                                {
+                                  id: 'PEMINJAMAN' as RequestType,
+                                  label: 'Peminjaman',
+                                  count: trackTypeCounts.PEMINJAMAN,
+                                },
+                              ]
+                            : []),
                         ] as { id: TrackTypeFilter; label: string; count: number }[]
                       ).map((typeTab) => {
                         const active = trackTypeFilter === typeTab.id;
@@ -1217,7 +1274,11 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
                             type="button"
                             onClick={() => {
                               setTrackTypeFilter(typeTab.id);
-                              if (typeTab.id === 'EA' && trackStatusFilter === 'Manager Approval') {
+                              if (
+                                (typeTab.id === 'EA' ||
+                                  getRequestTypeLabel(typeTab.id) === 'PEMINJAMAN') &&
+                                trackStatusFilter === 'Manager Approval'
+                              ) {
                                 setTrackStatusFilter('All');
                               }
                               setTrackPage(1);
