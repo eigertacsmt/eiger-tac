@@ -11,6 +11,9 @@ import {
   Eye,
   ShieldCheck,
   ShieldAlert,
+  PackageCheck,
+  PackageX,
+  RotateCcw,
 } from 'lucide-react';
 import { ORDER_FLOW, OrderStatus, RequestType, StockOrder } from '../types';
 import { useAuth } from '../context/AuthContext';
@@ -38,7 +41,7 @@ interface OrderDetailDrawerProps {
 
 type FlowStage = Exclude<OrderStatus, 'Cancelled' | 'Declined'>;
 
-const EA_FLOW: FlowStage[] = ['Pending', 'Checking', 'Delivered'];
+const EA_FLOW: FlowStage[] = ['Pending', 'Checking', 'Ready Stock', 'Delivered'];
 
 function getRequestTypeLabel(type?: RequestType | string): RequestType {
   const normalized = String(type || '').trim().toUpperCase();
@@ -92,6 +95,7 @@ export function OrderDetailDrawer({ order, onClose, readOnly = false }: OrderDet
   const requestType = getRequestTypeLabel(order.requestType);
   const isReturn = requestType === 'RETUR';
   const isLoan = requestType === 'PEMINJAMAN';
+  const isEa = !isReturn && !isLoan;
   const loanResolution = order.loanResolution;
   const canDeliverLoan = loanResolution === 'EA' || loanResolution === 'STO';
   const isLoanChecking = isLoan && order.status === 'Checking';
@@ -103,6 +107,8 @@ export function OrderDetailDrawer({ order, onClose, readOnly = false }: OrderDet
     !readOnly &&
     (order.status === 'Pending' ||
       order.status === 'Checking' ||
+      order.status === 'Ready Stock' ||
+      order.status === 'Not Ready' ||
       order.status === 'Manager Approval');
 
   const adjustedItems = order.items
@@ -128,13 +134,23 @@ export function OrderDetailDrawer({ order, onClose, readOnly = false }: OrderDet
   const currentStepIdx =
     rawStepIdx >= 0
       ? rawStepIdx
-      : !isReturn && order.status === 'Manager Approval'
-        ? activeFlow.indexOf('Checking')
-        : -1;
-  const nextStatus =
-    currentStepIdx >= 0 && currentStepIdx < activeFlow.length - 1
+      : isEa && order.status === 'Not Ready'
+        ? activeFlow.indexOf('Ready Stock')
+        : !isReturn && order.status === 'Manager Approval'
+          ? activeFlow.indexOf('Checking')
+          : -1;
+
+  const nextStatus: OrderStatus | null = isEa
+    ? order.status === 'Pending'
+      ? 'Checking'
+      : order.status === 'Ready Stock'
+        ? 'Delivered'
+        : null
+    : currentStepIdx >= 0 && currentStepIdx < activeFlow.length - 1
       ? activeFlow[currentStepIdx + 1]
       : null;
+
+  const showCarrierInputs = nextStatus === 'Delivered' || (isEa && order.status === 'Ready Stock');
 
   const loanStepIdx =
     order.status === 'Delivered'
@@ -159,6 +175,18 @@ export function OrderDetailDrawer({ order, onClose, readOnly = false }: OrderDet
     setConfirmAction(null);
   };
 
+  const handleStockDecision = (decision: 'Ready Stock' | 'Not Ready' | 'Checking') => {
+    const defaultNote =
+      decision === 'Ready Stock'
+        ? 'Stok terkonfirmasi Ready Stock dan siap dikirim.'
+        : decision === 'Not Ready'
+          ? 'Stok belum tersedia (Not Ready) saat pengecekan.'
+          : 'Dikembalikan ke Checking untuk pengecekan ulang stok.';
+    updateOrderStatus(order.id, decision, note.trim() || defaultNote);
+    setNote('');
+    setConfirmAction(null);
+  };
+
   const handleDecline = () => {
     updateOrderStatus(order.id, 'Declined', note || 'Declined by warehouse.');
     setConfirmAction(null);
@@ -170,7 +198,10 @@ export function OrderDetailDrawer({ order, onClose, readOnly = false }: OrderDet
     updateOrderStatus(
       order.id,
       'Cancelled',
-      note || `Peminjaman dibatalkan oleh warehouse${suffix}.`
+      note ||
+        (isLoan
+          ? `Peminjaman dibatalkan oleh warehouse${suffix}.`
+          : 'Order dibatalkan oleh warehouse.')
     );
     setConfirmAction(null);
     setNote('');
@@ -324,7 +355,7 @@ export function OrderDetailDrawer({ order, onClose, readOnly = false }: OrderDet
                   ? '4-step RETUR flow'
                   : isLoan
                     ? '4-step Peminjaman flow'
-                    : '3-step EA flow'}
+                    : '4-step EA flow'}
               </span>
             </div>
             {order.status === 'Declined' ? (
@@ -387,10 +418,12 @@ export function OrderDetailDrawer({ order, onClose, readOnly = false }: OrderDet
             ) : (
               <div
                 className={`grid grid-cols-2 ${
-                  isReturn ? 'sm:grid-cols-4' : 'sm:grid-cols-3'
+                  isReturn || isEa ? 'sm:grid-cols-4' : 'sm:grid-cols-3'
                 } gap-2`}
               >
                 {activeFlow.map((step, idx) => {
+                  const isNotReadyStage = isEa && step === 'Ready Stock' && order.status === 'Not Ready';
+                  const displayLabel = isNotReadyStage ? 'Not Ready' : step;
                   const completed = idx < currentStepIdx;
                   const active = idx === currentStepIdx;
                   return (
@@ -400,9 +433,11 @@ export function OrderDetailDrawer({ order, onClose, readOnly = false }: OrderDet
                           className={`w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-medium shrink-0 ${
                             completed
                               ? 'bg-emerald-600 text-white'
-                              : active
-                                ? 'bg-blue-700 text-white'
-                                : 'bg-slate-100 text-slate-500 border border-slate-300'
+                              : isNotReadyStage
+                                ? 'bg-amber-600 text-white'
+                                : active
+                                  ? 'bg-blue-700 text-white'
+                                  : 'bg-slate-100 text-slate-500 border border-slate-300'
                           }`}
                         >
                           {completed ? <Check className="w-3 h-3" /> : idx + 1}
@@ -417,14 +452,16 @@ export function OrderDetailDrawer({ order, onClose, readOnly = false }: OrderDet
                       </div>
                       <span
                         className={`text-xs leading-tight ${
-                          active
-                            ? 'font-semibold text-slate-900'
-                            : completed
-                              ? 'font-medium text-emerald-700'
-                              : 'text-slate-400'
+                          isNotReadyStage
+                            ? 'font-semibold text-amber-800'
+                            : active
+                              ? 'font-semibold text-slate-900'
+                              : completed
+                                ? 'font-medium text-emerald-700'
+                                : 'text-slate-400'
                         }`}
                       >
-                        {step}
+                        {displayLabel}
                       </span>
                     </div>
                   );
@@ -465,7 +502,7 @@ export function OrderDetailDrawer({ order, onClose, readOnly = false }: OrderDet
               <p className="text-xs text-slate-500">
                 {isLoan
                   ? 'Not required for Peminjaman orders. Select EA or STO during Checking before marking Delivered.'
-                  : 'Not required for EA orders. EA requests proceed directly from Checking to Delivered.'}
+                  : 'Not required for EA orders. EA flow: Pending → Checking → Ready Stock / Not Ready → Delivered.'}
               </p>
             ) : !order.approvalEvidenceImageUrl ? (
               <p className="text-xs text-slate-500">
@@ -599,7 +636,7 @@ export function OrderDetailDrawer({ order, onClose, readOnly = false }: OrderDet
                   </div>
                 )}
 
-                {nextStatus === 'Delivered' && (
+                {showCarrierInputs && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
                     <div>
                       <label className="block text-xs text-slate-600 mb-1" htmlFor="dispatch-carrier">
@@ -647,6 +684,48 @@ export function OrderDetailDrawer({ order, onClose, readOnly = false }: OrderDet
                   {confirmAction === null ? (
                     <>
                       <div className="flex flex-wrap items-center gap-2.5">
+                        {isEa && order.status === 'Checking' && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleStockDecision('Ready Stock')}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-emerald-700 rounded-md hover:bg-emerald-800 transition-colors cursor-pointer"
+                            >
+                              <PackageCheck className="w-3.5 h-3.5" />
+                              Ready Stock
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleStockDecision('Not Ready')}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-amber-900 bg-amber-100 border border-amber-300 rounded-md hover:bg-amber-200 transition-colors cursor-pointer"
+                            >
+                              <PackageX className="w-3.5 h-3.5" />
+                              Not Ready
+                            </button>
+                          </>
+                        )}
+
+                        {isEa && order.status === 'Not Ready' && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleStockDecision('Ready Stock')}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-emerald-700 rounded-md hover:bg-emerald-800 transition-colors cursor-pointer"
+                            >
+                              <PackageCheck className="w-3.5 h-3.5" />
+                              Mark Ready Stock
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleStockDecision('Checking')}
+                              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 transition-colors cursor-pointer"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" />
+                              Recheck Checking
+                            </button>
+                          </>
+                        )}
+
                         {nextStatus && (
                           <button
                             type="button"
@@ -665,6 +744,8 @@ export function OrderDetailDrawer({ order, onClose, readOnly = false }: OrderDet
                         )}
                         {(order.status === 'Pending' ||
                           order.status === 'Checking' ||
+                          order.status === 'Ready Stock' ||
+                          order.status === 'Not Ready' ||
                           order.status === 'Manager Approval') && (
                           <button
                             type="button"
@@ -676,7 +757,10 @@ export function OrderDetailDrawer({ order, onClose, readOnly = false }: OrderDet
                         )}
                       </div>
 
-                      {(order.status === 'Checking' || order.status === 'Manager Approval') && (
+                      {(order.status === 'Checking' ||
+                        order.status === 'Ready Stock' ||
+                        order.status === 'Not Ready' ||
+                        order.status === 'Manager Approval') && (
                         <button
                           type="button"
                           onClick={() => setConfirmAction('cancel')}
