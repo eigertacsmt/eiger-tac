@@ -10,6 +10,8 @@ export type NavSection =
 export type OrderStatus =
   | 'Pending'
   | 'Checking'
+  | 'Ready Stock'
+  | 'Not Ready'
   | 'Manager Approval'
   | 'Delivered'
   | 'Declined'
@@ -272,9 +274,22 @@ export interface ToastMessage {
   tone: 'info' | 'success' | 'warning' | 'error';
 }
 
-export const ORDER_FLOW: Exclude<OrderStatus, 'Cancelled' | 'Declined'>[] = [
+export const ORDER_FLOW: Exclude<
+  OrderStatus,
+  'Cancelled' | 'Declined' | 'Ready Stock' | 'Not Ready'
+>[] = [
   'Pending',
   'Checking',
   'Manager Approval',
+  'Delivered',
+];
+
+export const EA_ORDER_FLOW: Exclude<
+  OrderStatus,
+  'Cancelled' | 'Declined' | 'Manager Approval' | 'Not Ready'
+>[] = [
+  'Pending',
+  'Checking',
+  'Ready Stock',
   'Delivered',
 ];
