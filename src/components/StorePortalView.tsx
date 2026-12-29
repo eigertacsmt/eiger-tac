@@ -15,7 +15,7 @@ import {
   Phone,
   Info,
 } from 'lucide-react';
-import { OrderPriority, OrderStatus, RequestType, StockOrder } from '../types';
+import { EaMethod, OrderPriority, OrderStatus, RequestType, StockOrder } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { useWarehouse } from '../context/WarehouseContext';
 import {
@@ -98,6 +98,13 @@ function isLoanOrder(order: Pick<StockOrder, 'requestType'>): boolean {
   return getRequestTypeLabel(order.requestType) === 'PEMINJAMAN';
 }
 
+function getEaMethodLabel(order: StockOrder): EaMethod | null {
+  if (getRequestTypeLabel(order.requestType) !== 'EA') return null;
+  if (order.eaMethod === 'EA Pickup') return 'EA Pickup';
+  if (order.eaMethod === 'EA Delivery') return 'EA Delivery';
+  return null;
+}
+
 function getLoanResolutionLabel(order: StockOrder): string {
   const res = (order as StockOrder & { loanResolution?: string }).loanResolution;
   const normalized = String(res || '').trim().toUpperCase();
@@ -176,6 +183,7 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
   const [trackPageSize, setTrackPageSize] = useState(10);
   const [cart, setCart] = useState<Record<string, number>>({});
   const [requestType, setRequestType] = useState<RequestType>('EA');
+  const [eaMethod, setEaMethod] = useState<EaMethod>('EA Delivery');
   const [priority, setPriority] = useState<OrderPriority>('Standard');
   const [notes, setNotes] = useState('');
   const [reuploadOrderId, setReuploadOrderId] = useState<string | null>(null);
@@ -376,6 +384,7 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
     const list = storeOrders.filter((ord) => {
       const portalStatus = getPortalStatusLabel(ord);
       const ordType = getRequestTypeLabel(ord.requestType);
+      const ordEaMethod = getEaMethodLabel(ord) || '';
       if (trackStatusFilter !== 'All' && portalStatus !== trackStatusFilter) return false;
       if (trackTypeFilter !== 'All' && ordType !== getRequestTypeLabel(trackTypeFilter)) {
         return false;
@@ -387,6 +396,7 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
       return (
         ord.orderNumber.toLowerCase().includes(q) ||
         ordType.toLowerCase().includes(q) ||
+        ordEaMethod.toLowerCase().includes(q) ||
         ord.status.toLowerCase().includes(q) ||
         portalStatus.toLowerCase().includes(q) ||
         ord.priority.toLowerCase().includes(q) ||
@@ -440,6 +450,7 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
     setTrackStatusFilter('All');
     setTrackPage(1);
     setCart({});
+    setEaMethod('EA Delivery');
     setRecentOrder(null);
   };
 
@@ -497,10 +508,13 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
       getRequestTypeLabel(requestType) === 'PEMINJAMAN' && !canUseLoanType
         ? 'EA'
         : requestType;
+    const effectiveEaMethod: EaMethod | undefined =
+      getRequestTypeLabel(effectiveRequestType) === 'EA' ? eaMethod : undefined;
 
     const created = placeOrder({
       storeId: selectedStore.id,
       requestType: effectiveRequestType,
+      eaMethod: effectiveEaMethod,
       priority,
       notes,
       items: cartLines.map(({ sku, name, unit, qty, unitPrice }) => ({
@@ -510,13 +524,14 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
         qty,
         unitPrice,
       })),
-    } as Parameters<typeof placeOrder>[0]);
+    });
     if (created) {
       setRecentOrder(created);
       setCart({});
       setNotes('');
       setPriority('Standard');
       setRequestType('EA');
+      setEaMethod('EA Delivery');
       setTab('track');
     }
   };
@@ -958,6 +973,33 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
                         </button>
                       ))}
                     </div>
+
+                    {getRequestTypeLabel(requestType) === 'EA' && (
+                      <div className="mt-2 space-y-1">
+                        <label className="block text-[11px] font-medium text-slate-500">
+                          EA Sub-Type
+                        </label>
+                        <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 border border-slate-200/80 rounded-md">
+                          {(['EA Delivery', 'EA Pickup'] as EaMethod[]).map((method) => {
+                            const active = eaMethod === method;
+                            return (
+                              <button
+                                key={method}
+                                type="button"
+                                onClick={() => setEaMethod(method)}
+                                className={`py-1.5 px-2 text-xs font-medium rounded transition-colors cursor-pointer ${
+                                  active
+                                    ? 'bg-white text-blue-700 shadow-xs font-semibold'
+                                    : 'text-slate-600 hover:text-slate-900'
+                                }`}
+                              >
+                                {method}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   <div>
@@ -1011,7 +1053,7 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
                       ? 'After submitting, your RETUR order moves through Pending, Checking, Manager Approval, and Delivered. Upload your approval evidence photo in Track Orders for warehouse review.'
                       : isLoanOrder({ requestType })
                         ? 'After submitting, your Peminjaman order moves through Pending, Checking, EA/STO resolution, and Delivered/Cancelled. Cantumkan durasi/keperluan peminjaman di Delivery Instructions.'
-                        : 'After submitting, your EA order moves through Pending, Checking, and Delivered.'}
+                        : `After submitting, your EA (${eaMethod}) order moves through Pending, Checking, and Delivered.`}
                   </p>
 
                   <button
@@ -1028,7 +1070,7 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
                           ? 'Submit RETUR Order'
                           : isLoanOrder({ requestType })
                             ? 'Submit Peminjaman Order'
-                            : 'Submit EA Order'}
+                            : `Submit ${eaMethod} Order`}
                   </button>
                 </div>
               </>
@@ -1111,13 +1153,18 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
                   >
                     {getRequestTypeLabel(recentOrder.requestType)}
                   </span>
+                  {getEaMethodLabel(recentOrder) && (
+                    <span className="px-2 py-0.5 text-[10px] font-semibold rounded border bg-sky-50 text-sky-700 border-sky-200">
+                      {getEaMethodLabel(recentOrder)}
+                    </span>
+                  )}
                 </div>
                 <p className="text-xs text-slate-600 mt-0.5">
                   {isReturnOrder(recentOrder)
                     ? 'Your RETUR order is now Pending warehouse checking. Upload your approval evidence photo below for the Manager Approval step, and optionally notify the warehouse team on WhatsApp.'
                     : isLoanOrder(recentOrder)
                       ? 'Your Peminjaman order is now Pending warehouse checking and will move through Checking, EA/STO resolution, and Delivered/Cancelled. Optionally notify the warehouse team on WhatsApp.'
-                      : 'Your EA order is now Pending warehouse checking and will move through Checking to Delivered. Optionally notify the warehouse team on WhatsApp.'}
+                      : `Your EA (${getEaMethodLabel(recentOrder) || 'EA Delivery'}) order is now Pending warehouse checking and will move through Checking to Delivered. Optionally notify the warehouse team on WhatsApp.`}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -1379,6 +1426,7 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
                 visibleStoreOrders.map((order) => {
                   const hasReturnFlow = isReturnOrder(order);
                   const hasLoanFlow = isLoanOrder(order);
+                  const eaMethodLabel = getEaMethodLabel(order);
                   const orderFlow = getOrderFlow(order);
                   const portalStatus = getPortalStatusLabel(order);
                   const stepIdx = getPortalStepIndex(order);
@@ -1401,6 +1449,11 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
                             >
                               {getRequestTypeLabel(order.requestType)}
                             </span>
+                            {eaMethodLabel && (
+                              <span className="px-2 py-0.5 text-[10px] font-semibold rounded border bg-sky-50 text-sky-700 border-sky-200">
+                                {eaMethodLabel}
+                              </span>
+                            )}
                             {hasLoanFlow && (
                               <span className="px-2 py-0.5 text-[10px] font-semibold rounded border bg-slate-900 text-white border-slate-900">
                                 {getLoanResolutionLabel(order)}
