@@ -15,7 +15,7 @@ import {
   PackageX,
   RotateCcw,
 } from 'lucide-react';
-import { ORDER_FLOW, OrderStatus, RequestType, StockOrder } from '../types';
+import { EaMethod, ORDER_FLOW, OrderStatus, RequestType, StockOrder } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { LoanResolutionType, useWarehouse } from '../context/WarehouseContext';
 import {
@@ -48,6 +48,13 @@ function getRequestTypeLabel(type?: RequestType | string): RequestType {
   if (normalized === 'RETUR') return 'RETUR';
   if (normalized === 'PEMINJAMAN' || normalized === 'LOAN') return 'PEMINJAMAN';
   return 'EA';
+}
+
+function getEaMethodLabel(order: StockOrder): EaMethod | null {
+  if (getRequestTypeLabel(order.requestType) !== 'EA') return null;
+  if (order.eaMethod === 'EA Pickup') return 'EA Pickup';
+  if (order.eaMethod === 'EA Delivery') return 'EA Delivery';
+  return null;
 }
 
 function getRequestTypeBadgeClass(type?: RequestType | string): string {
@@ -93,6 +100,7 @@ export function OrderDetailDrawer({ order, onClose, readOnly = false }: OrderDet
   if (!order || !isAdmin) return null;
 
   const requestType = getRequestTypeLabel(order.requestType);
+  const eaMethodLabel = getEaMethodLabel(order);
   const isReturn = requestType === 'RETUR';
   const isLoan = requestType === 'PEMINJAMAN';
   const isEa = !isReturn && !isLoan;
@@ -302,6 +310,11 @@ export function OrderDetailDrawer({ order, onClose, readOnly = false }: OrderDet
                 >
                   {requestType}
                 </span>
+                {eaMethodLabel && (
+                  <span className="px-1.5 py-0.5 text-[10px] font-semibold rounded border bg-sky-50 text-sky-700 border-sky-200">
+                    {eaMethodLabel}
+                  </span>
+                )}
                 {isLoan && (
                   <span className="px-1.5 py-0.5 text-[10px] font-semibold rounded border bg-slate-900 text-white border-slate-900">
                     {getLoanResolutionLabel(loanResolution)}
@@ -355,7 +368,9 @@ export function OrderDetailDrawer({ order, onClose, readOnly = false }: OrderDet
                   ? '4-step RETUR flow'
                   : isLoan
                     ? '4-step Peminjaman flow'
-                    : '4-step EA flow'}
+                    : eaMethodLabel
+                      ? `4-step EA flow · ${eaMethodLabel}`
+                      : '4-step EA flow'}
               </span>
             </div>
             {order.status === 'Declined' ? (
@@ -718,7 +733,7 @@ export function OrderDetailDrawer({ order, onClose, readOnly = false }: OrderDet
                             <button
                               type="button"
                               onClick={() => handleStockDecision('Checking')}
-                              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 transition-colors cursor-pointer"
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 transition-colors cursor-pointer"
                             >
                               <RotateCcw className="w-3.5 h-3.5" />
                               Recheck Checking
