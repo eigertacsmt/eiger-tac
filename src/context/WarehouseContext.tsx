@@ -160,6 +160,8 @@ function normalizeOrderStatus(status: string): OrderStatus {
   if (
     status === 'Pending' ||
     status === 'Checking' ||
+    status === 'Ready Stock' ||
+    status === 'Not Ready' ||
     status === 'Manager Approval' ||
     status === 'Delivered' ||
     status === 'Declined' ||
@@ -1034,8 +1036,8 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
 
       const now = new Date().toISOString();
       let updatedOrderRef: StockOrderWithLoan | null = null;
-      const restoredInventory: InventoryItem[] = [];
-      const inMovements: Omit<StockMovementLog, 'id' | 'timestamp'>[] = [];
+      const changedInventory: InventoryItem[] = [];
+      const movementEntries: Omit<StockMovementLog, 'id' | 'timestamp'>[] = [];
 
       setState((prev) => {
         const target = prev.orders.find((o) => o.id === orderId);
@@ -1055,8 +1057,8 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
               stockQty: nextQty,
               updatedAt: now,
             };
-            restoredInventory.push(restored);
-            inMovements.push({
+            changedInventory.push(restored);
+            movementEntries.push({
               direction: 'IN',
               source:
                 nextStatus === 'Declined' ? 'ORDER_DECLINED_RESTORE' : 'ORDER_CANCELLED_RESTORE',
@@ -1082,6 +1084,39 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
               ? 'Auto-CSV (Order Declined)'
               : 'Auto-CSV (Order Cancelled)'
           );
+        } else if (nextStatus === 'Delivered' && !target.stockDeducted) {
+          nextInventory = prev.inventory.map((inv) => {
+            const line = target.items.find((li) => li.sku === inv.sku);
+            if (!line) return inv;
+            const nextQty = Math.max(0, inv.stockQty - line.qty);
+            const deductedQty = inv.stockQty - nextQty;
+            const updated = {
+              ...inv,
+              stockQty: nextQty,
+              updatedAt: now,
+            };
+            changedInventory.push(updated);
+            if (deductedQty > 0) {
+              movementEntries.push({
+                direction: 'OUT',
+                source: 'ORDER_DELIVERED',
+                sku: inv.sku,
+                itemName: inv.name,
+                unit: inv.unit,
+                qty: deductedQty,
+                previousQty: inv.stockQty,
+                newQty: nextQty,
+                reference: target.orderNumber,
+                storeCode: target.storeCode,
+                storeName: target.storeName,
+                note: note?.trim() || 'Order delivered',
+                actor: 'Warehouse Desk',
+              });
+            }
+            return updated;
+          });
+          stockDeducted = true;
+          autoLog = createAutoCsvEntry(nextInventory, prev.settings, 'Auto-CSV (Stock Adjustment)');
         }
 
         const isLoanTarget = String(target.requestType).toUpperCase() === 'PEMINJAMAN';
@@ -1091,6 +1126,8 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
         const defaultNotes: Record<OrderStatus, string> = {
           Pending: 'Returned to pending queue.',
           Checking: 'Order is being checked by the warehouse team.',
+          'Ready Stock': 'Stock verified as Ready Stock and ready for dispatch.',
+          'Not Ready': 'Stock is currently Not Ready; held for replenishment or recheck.',
           'Manager Approval': carrier
             ? `Moved to Manager Approval (${carrier}${trackingRef ? ` · Ref ${trackingRef}` : ''}).`
             : 'Checking complete — awaiting manager approval.',
@@ -1164,16 +1201,16 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
         };
       });
 
-      appendMovementLogs(inMovements, now);
+      appendMovementLogs(movementEntries, now);
 
       if (updatedOrderRef) {
         saveOrderToCloud(updatedOrderRef).catch((err) =>
           console.error('[RTDB] updateOrderStatus:', err)
         );
       }
-      if (restoredInventory.length > 0) {
-        syncInventoryBatchToCloud(restoredInventory).catch((err) =>
-          console.error('[RTDB] restoreStockOnCancel:', err)
+      if (changedInventory.length > 0) {
+        syncInventoryBatchToCloud(changedInventory).catch((err) =>
+          console.error('[RTDB] syncInventoryOnStatusChange:', err)
         );
       }
 
