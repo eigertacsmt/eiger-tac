@@ -21,6 +21,8 @@ export type OrderPriority = 'Standard' | 'Urgent';
 
 export type RequestType = 'EA' | 'RETUR' | 'PEMINJAMAN';
 
+export type EaMethod = 'EA Delivery' | 'EA Pickup';
+
 export type LoanResolutionType = 'EA' | 'STO';
 
 export type EvidenceStatus = 'Pending Review' | 'Valid' | 'Invalid';
@@ -120,6 +122,7 @@ export interface StockOrder {
   storeName: string;
   storeRegion: string;
   requestType?: RequestType;
+  eaMethod?: EaMethod;
   loanResolution?: LoanResolutionType;
   loanResolvedAt?: string;
   loanResolvedBy?: string;
