@@ -44,6 +44,8 @@ const FILTER_TABS: StatusFilter[] = [
   'All',
   'Pending',
   'Checking',
+  'Ready Stock',
+  'Not Ready',
   'Manager Approval',
   'Delivered',
   'Declined',
@@ -53,6 +55,7 @@ const FILTER_TABS: StatusFilter[] = [
 const EA_FLOW: Exclude<OrderStatus, 'Cancelled' | 'Declined'>[] = [
   'Pending',
   'Checking',
+  'Ready Stock',
   'Delivered',
 ];
 
@@ -183,21 +186,30 @@ export function OrdersView({ onSelectOrder }: OrdersViewProps) {
       All: orders.length,
       Pending: 0,
       Checking: 0,
+      'Ready Stock': 0,
+      'Not Ready': 0,
       'Manager Approval': 0,
       Delivered: 0,
       Declined: 0,
       Cancelled: 0,
     };
-    for (const o of orders) counts[o.status] += 1;
+    for (const o of orders) counts[o.status] = (counts[o.status] || 0) + 1;
     return counts;
   }, [orders]);
 
   const getNextStatus = (order: StockOrder): OrderStatus | null => {
     const type = getRequestTypeLabel(order.requestType);
     if (type === 'RETUR') {
-      const idx = ORDER_FLOW.indexOf(order.status as Exclude<OrderStatus, 'Cancelled' | 'Declined'>);
+      const idx = ORDER_FLOW.indexOf(
+        order.status as Exclude<OrderStatus, 'Cancelled' | 'Declined' | 'Ready Stock' | 'Not Ready'>
+      );
       if (idx === -1 || idx >= ORDER_FLOW.length - 1) return null;
       return ORDER_FLOW[idx + 1];
+    }
+    if (type === 'EA') {
+      if (order.status === 'Pending') return 'Checking';
+      if (order.status === 'Ready Stock') return 'Delivered';
+      return null;
     }
     const idx = EA_FLOW.indexOf(order.status as Exclude<OrderStatus, 'Cancelled' | 'Declined'>);
     if (idx === -1 || idx >= EA_FLOW.length - 1) return null;
@@ -468,6 +480,7 @@ export function OrdersView({ onSelectOrder }: OrdersViewProps) {
                   const ordWithRes = order as OrderWithResolution;
                   const ordType = getRequestTypeLabel(order.requestType);
                   const isLoan = isLoanOrder(order);
+                  const isEa = ordType === 'EA';
                   const loanResolution = ordWithRes.loanResolution;
                   const next = getNextStatus(order);
                   const isLoanChecking = isLoan && order.status === 'Checking';
@@ -610,6 +623,64 @@ export function OrdersView({ onSelectOrder }: OrdersViewProps) {
                                 Cancel
                               </button>
                             </>
+                          ) : isEa && order.status === 'Checking' ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateOrderStatus(
+                                    order.id,
+                                    'Ready Stock',
+                                    'Stok terkonfirmasi Ready Stock.'
+                                  )
+                                }
+                                className="px-2.5 py-1.5 text-xs font-medium text-white bg-emerald-700 rounded-md hover:bg-emerald-800 transition-colors whitespace-nowrap cursor-pointer"
+                              >
+                                Ready Stock
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateOrderStatus(
+                                    order.id,
+                                    'Not Ready',
+                                    'Stok belum tersedia (Not Ready).'
+                                  )
+                                }
+                                className="px-2.5 py-1.5 text-xs font-medium text-amber-900 bg-amber-100 border border-amber-300 rounded-md hover:bg-amber-200 transition-colors whitespace-nowrap cursor-pointer"
+                              >
+                                Not Ready
+                              </button>
+                            </>
+                          ) : isEa && order.status === 'Not Ready' ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateOrderStatus(
+                                    order.id,
+                                    'Ready Stock',
+                                    'Stok terkonfirmasi Ready Stock.'
+                                  )
+                                }
+                                className="px-2.5 py-1.5 text-xs font-medium text-white bg-emerald-700 rounded-md hover:bg-emerald-800 transition-colors whitespace-nowrap cursor-pointer"
+                              >
+                                Ready Stock
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateOrderStatus(
+                                    order.id,
+                                    'Checking',
+                                    'Dikembalikan ke Checking.'
+                                  )
+                                }
+                                className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap cursor-pointer"
+                              >
+                                Checking
+                              </button>
+                            </>
                           ) : (
                             <>
                               {next && (
@@ -623,6 +694,8 @@ export function OrdersView({ onSelectOrder }: OrdersViewProps) {
                               )}
                               {(order.status === 'Pending' ||
                                 order.status === 'Checking' ||
+                                order.status === 'Ready Stock' ||
+                                order.status === 'Not Ready' ||
                                 order.status === 'Manager Approval') && (
                                 <button
                                   type="button"
