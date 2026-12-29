@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import {
+  EaMethod,
   ErasedDeletionLog,
   ErasedOrderRecord,
   ExportLogEntry,
@@ -126,7 +127,7 @@ function ordersFingerprint(orders: StockOrderWithLoan[]): string {
   return orders
     .map(
       (o) =>
-        `${o.id}:${o.status}:${o.loanResolution || ''}:${o.updatedAt || ''}:${o.totalUnits}`
+        `${o.id}:${o.status}:${o.eaMethod || ''}:${o.loanResolution || ''}:${o.updatedAt || ''}:${o.totalUnits}`
     )
     .join('|');
 }
@@ -151,6 +152,13 @@ function normalizeRequestType(raw: unknown): RequestType {
   if (upper === 'RETUR') return 'RETUR';
   if (upper === 'PEMINJAMAN' || upper === 'LOAN') return 'PEMINJAMAN' as RequestType;
   return 'EA';
+}
+
+function normalizeEaMethod(raw: unknown): EaMethod | undefined {
+  const val = String(raw || '').trim().toLowerCase();
+  if (val === 'ea pickup' || val === 'pickup') return 'EA Pickup';
+  if (val === 'ea delivery' || val === 'delivery') return 'EA Delivery';
+  return undefined;
 }
 
 function normalizeOrderStatus(status: string): OrderStatus {
@@ -179,11 +187,14 @@ function normalizeLoanResolution(raw: unknown): LoanResolutionType | undefined {
 }
 
 function normalizeOrderRecord(ord: StockOrderWithLoan): StockOrderWithLoan {
+  const requestType = normalizeRequestType(ord.requestType);
   const loanResolution = normalizeLoanResolution(ord.loanResolution);
+  const eaMethod = requestType === 'EA' ? normalizeEaMethod(ord.eaMethod) : undefined;
   return {
     ...ord,
-    requestType: normalizeRequestType(ord.requestType),
+    requestType,
     status: normalizeOrderStatus(ord.status as string),
+    ...(eaMethod ? { eaMethod } : {}),
     ...(loanResolution ? { loanResolution } : {}),
     timeline: Array.isArray(ord.timeline)
       ? ord.timeline.map((ev) => ({
@@ -251,6 +262,7 @@ function loadPersistedState(): PersistedState {
 interface PlaceOrderPayload {
   storeId: string;
   requestType?: RequestType;
+  eaMethod?: EaMethod;
   priority: OrderPriority;
   notes: string;
   items: OrderLineItem[];
@@ -480,6 +492,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
           }
           return {
             ...normalizedRemote,
+            eaMethod: normalizedRemote.eaMethod ?? local.eaMethod,
             loanResolution: normalizedRemote.loanResolution ?? local.loanResolution,
             loanResolvedAt: normalizedRemote.loanResolvedAt ?? local.loanResolvedAt,
             loanResolvedBy: normalizedRemote.loanResolvedBy ?? local.loanResolvedBy,
@@ -745,6 +758,8 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
       const hasEvidence = Boolean(payload.approvalEvidenceImageUrl);
       const reqType = normalizeRequestType(payload.requestType);
       const isLoan = String(reqType).toUpperCase() === 'PEMINJAMAN';
+      const eaMethod: EaMethod | undefined =
+        reqType === 'EA' ? normalizeEaMethod(payload.eaMethod) || 'EA Delivery' : undefined;
 
       const now = new Date().toISOString();
       const nowDate = new Date(now);
@@ -763,6 +778,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
         storeName: store.name,
         storeRegion: store.region,
         requestType: reqType,
+        ...(eaMethod ? { eaMethod } : {}),
         status: 'Pending',
         priority: payload.priority,
         items: payload.items,
@@ -787,9 +803,11 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
             timestamp: now,
             note: isLoan
               ? 'PEMINJAMAN order submitted via Store Portal. Waiting for checking and EA/STO resolution.'
-              : hasEvidence
-                ? `${reqType} order submitted via Store Portal with approval evidence photo.`
-                : `${reqType} order submitted via Store Portal. Waiting for checking and approval evidence photo.`,
+              : eaMethod
+                ? `EA (${eaMethod}) order submitted via Store Portal.`
+                : hasEvidence
+                  ? `${reqType} order submitted via Store Portal with approval evidence photo.`
+                  : `${reqType} order submitted via Store Portal. Waiting for checking and approval evidence photo.`,
             actor: store.contactName || store.name,
           },
         ],
@@ -827,7 +845,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
                   reference: orderNumber,
                   storeCode: store.code,
                   storeName: store.name,
-                  note: `${reqType} order placed`,
+                  note: eaMethod ? `${reqType} (${eaMethod}) order placed` : `${reqType} order placed`,
                   actor: store.contactName || store.name,
                 });
               }
@@ -847,7 +865,9 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
               recipientLabel: `${prev.settings.warehouseName} (Warehouse)`,
               recipientPhone: prev.settings.warehouseWhatsApp,
               orderNumber,
-              subject: `New ${reqType} order ${orderNumber} from ${store.name}`,
+              subject: eaMethod
+                ? `New ${reqType} (${eaMethod}) order ${orderNumber} from ${store.name}`
+                : `New ${reqType} order ${orderNumber} from ${store.name}`,
               message: formatNewOrderWhatsAppMessage(newOrder, prev.settings),
               status: 'Pending',
               createdAt: now,
@@ -881,7 +901,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
       }
 
       notify(
-        `${reqType} Order ${orderNumber} placed`,
+        eaMethod ? `${reqType} (${eaMethod}) ${orderNumber} placed` : `${reqType} Order ${orderNumber} placed`,
         resolved.wasReset
           ? `Monthly counter reset · ${store.name}`
           : state.settings.notifyWarehouseOnNewOrder
