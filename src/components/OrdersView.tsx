@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Bell, Search, Trash2, Volume2 } from 'lucide-react';
-import { EvidenceStatus, ORDER_FLOW, OrderStatus, RequestType, StockOrder } from '../types';
+import { EaMethod, EvidenceStatus, ORDER_FLOW, OrderStatus, RequestType, StockOrder } from '../types';
 import { LoanResolutionType, useWarehouse } from '../context/WarehouseContext';
 import {
   clearUnreadOrdersCount,
@@ -68,6 +68,13 @@ function getRequestTypeLabel(type?: RequestType | string): RequestType {
 
 function isLoanOrder(order: Pick<StockOrder, 'requestType'>): boolean {
   return getRequestTypeLabel(order.requestType) === 'PEMINJAMAN';
+}
+
+function getEaMethodLabel(order: StockOrder): EaMethod | null {
+  if (getRequestTypeLabel(order.requestType) !== 'EA') return null;
+  if (order.eaMethod === 'EA Pickup') return 'EA Pickup';
+  if (order.eaMethod === 'EA Delivery') return 'EA Delivery';
+  return null;
 }
 
 function getRequestTypeBadgeClass(type?: RequestType | string): string {
@@ -146,6 +153,7 @@ export function OrdersView({ onSelectOrder }: OrdersViewProps) {
     return orders.filter((ord) => {
       const ordWithRes = ord as OrderWithResolution;
       const ordType = getRequestTypeLabel(ord.requestType);
+      const ordEaMethod = getEaMethodLabel(ord) || '';
       if (typeFilter !== 'All' && ordType !== getRequestTypeLabel(typeFilter)) return false;
       if (statusFilter !== 'All' && ord.status !== statusFilter) return false;
       if (storeFilter !== 'All' && ord.storeId !== storeFilter) return false;
@@ -164,6 +172,7 @@ export function OrdersView({ onSelectOrder }: OrdersViewProps) {
       return (
         ord.orderNumber.toLowerCase().includes(q) ||
         ordType.toLowerCase().includes(q) ||
+        ordEaMethod.toLowerCase().includes(q) ||
         (ordWithRes.loanResolution || '').toLowerCase().includes(q) ||
         ord.storeName.toLowerCase().includes(q) ||
         ord.storeCode.toLowerCase().includes(q) ||
@@ -479,6 +488,7 @@ export function OrdersView({ onSelectOrder }: OrdersViewProps) {
                 {visibleOrders.map((order) => {
                   const ordWithRes = order as OrderWithResolution;
                   const ordType = getRequestTypeLabel(order.requestType);
+                  const eaMethodLabel = getEaMethodLabel(order);
                   const isLoan = isLoanOrder(order);
                   const isEa = ordType === 'EA';
                   const loanResolution = ordWithRes.loanResolution;
@@ -507,6 +517,11 @@ export function OrdersView({ onSelectOrder }: OrdersViewProps) {
                           >
                             {ordType}
                           </span>
+                          {eaMethodLabel && (
+                            <span className="px-1.5 py-0.5 text-[10px] font-semibold rounded border bg-sky-50 text-sky-700 border-sky-200">
+                              {eaMethodLabel}
+                            </span>
+                          )}
                           {isLoan && loanResolution && (
                             <span
                               className={`px-1.5 py-0.5 text-[10px] font-semibold rounded border ${getLoanResolutionBadgeClass(
