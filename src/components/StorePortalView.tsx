@@ -50,6 +50,8 @@ type TrackStatusFilter =
   | 'All'
   | 'Pending'
   | 'Checking'
+  | 'Ready Stock'
+  | 'Not Ready'
   | 'Manager Approval'
   | 'Delivered'
   | 'Declined'
@@ -61,7 +63,7 @@ type TrackSort = 'newest' | 'oldest' | 'value-desc' | 'value-asc' | 'units-desc'
 
 const LOAN_ALLOWED_SITE_CODES = new Set(['2002', '2462']);
 
-const EA_ORDER_FLOW: string[] = ['Pending', 'Checking', 'Delivered'];
+const EA_ORDER_FLOW: string[] = ['Pending', 'Checking', 'Ready Stock', 'Delivered'];
 const RETUR_ORDER_FLOW: string[] = [
   'Pending',
   'Checking',
@@ -73,6 +75,8 @@ const TRACK_STATUS_TABS: TrackStatusFilter[] = [
   'All',
   'Pending',
   'Checking',
+  'Ready Stock',
+  'Not Ready',
   'Manager Approval',
   'Delivered',
   'Declined',
@@ -132,6 +136,12 @@ function getPortalStepIndex(order: StockOrder): number {
   if (isLoanOrder(order)) {
     if (order.status === 'Delivered') return 3;
     if (order.status === 'Checking') return 1;
+    return 0;
+  }
+  if (!isReturnOrder(order)) {
+    if (order.status === 'Delivered') return 3;
+    if (order.status === 'Ready Stock' || order.status === 'Not Ready') return 2;
+    if (order.status === 'Checking' || order.status === 'Manager Approval') return 1;
     return 0;
   }
   const flow = getOrderFlow(order);
@@ -328,6 +338,8 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
       All: storeOrders.length,
       Pending: 0,
       Checking: 0,
+      'Ready Stock': 0,
+      'Not Ready': 0,
       'Manager Approval': 0,
       Delivered: 0,
       Declined: 0,
@@ -353,8 +365,13 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
   }, [storeOrders]);
 
   const visibleStatusTabs = useMemo(() => {
-    if (trackTypeFilter === 'EA' || getRequestTypeLabel(trackTypeFilter) === 'PEMINJAMAN') {
+    if (trackTypeFilter === 'EA') {
       return TRACK_STATUS_TABS.filter((s) => s !== 'Manager Approval');
+    }
+    if (getRequestTypeLabel(trackTypeFilter) === 'PEMINJAMAN') {
+      return TRACK_STATUS_TABS.filter(
+        (s) => s !== 'Manager Approval' && s !== 'Ready Stock' && s !== 'Not Ready'
+      );
     }
     return TRACK_STATUS_TABS;
   }, [trackTypeFilter]);
@@ -1053,7 +1070,7 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
                       ? 'After submitting, your RETUR order moves through Pending, Checking, Manager Approval, and Delivered. Upload your approval evidence photo in Track Orders for warehouse review.'
                       : isLoanOrder({ requestType })
                         ? 'After submitting, your Peminjaman order moves through Pending, Checking, EA/STO resolution, and Delivered/Cancelled. Cantumkan durasi/keperluan peminjaman di Delivery Instructions.'
-                        : `After submitting, your EA (${eaMethod}) order moves through Pending, Checking, and Delivered.`}
+                        : `After submitting, your EA (${eaMethod}) order moves through Pending, Checking, Ready Stock / Not Ready, and Delivered.`}
                   </p>
 
                   <button
@@ -1164,7 +1181,7 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
                     ? 'Your RETUR order is now Pending warehouse checking. Upload your approval evidence photo below for the Manager Approval step, and optionally notify the warehouse team on WhatsApp.'
                     : isLoanOrder(recentOrder)
                       ? 'Your Peminjaman order is now Pending warehouse checking and will move through Checking, EA/STO resolution, and Delivered/Cancelled. Optionally notify the warehouse team on WhatsApp.'
-                      : `Your EA (${getEaMethodLabel(recentOrder) || 'EA Delivery'}) order is now Pending warehouse checking and will move through Checking to Delivered. Optionally notify the warehouse team on WhatsApp.`}
+                      : `Your EA (${getEaMethodLabel(recentOrder) || 'EA Delivery'}) order is now Pending warehouse checking and will move through Checking, Ready Stock / Not Ready, to Delivered. Optionally notify the warehouse team on WhatsApp.`}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -1343,6 +1360,13 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
                               ) {
                                 setTrackStatusFilter('All');
                               }
+                              if (
+                                getRequestTypeLabel(typeTab.id) === 'PEMINJAMAN' &&
+                                (trackStatusFilter === 'Ready Stock' ||
+                                  trackStatusFilter === 'Not Ready')
+                              ) {
+                                setTrackStatusFilter('All');
+                              }
                               setTrackPage(1);
                             }}
                             className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
@@ -1501,16 +1525,16 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
                           Order cancelled. {order.timeline[order.timeline.length - 1]?.note}
                         </p>
                       ) : (
-                        <div
-                          className={`pt-4 grid gap-3 sm:gap-2 ${
-                            hasReturnFlow || hasLoanFlow
-                              ? 'grid-cols-2 sm:grid-cols-4'
-                              : 'grid-cols-1 sm:grid-cols-3'
-                          }`}
-                        >
+                        <div className="pt-4 grid gap-3 sm:gap-2 grid-cols-2 sm:grid-cols-4">
                           {orderFlow.map((step, idx) => {
                             const completed = idx < stepIdx;
                             const active = idx === stepIdx;
+                            const isEaNotReady =
+                              !hasReturnFlow &&
+                              !hasLoanFlow &&
+                              idx === 2 &&
+                              order.status === 'Not Ready';
+                            const stepLabel = isEaNotReady ? 'Not Ready' : step;
                             const showEvidenceSlot = hasReturnFlow && step === 'Manager Approval';
                             return (
                               <div key={step} className="flex flex-col min-w-0">
@@ -1519,9 +1543,11 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
                                     className={`w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-medium shrink-0 ${
                                       completed
                                         ? 'bg-emerald-600 text-white'
-                                        : active
-                                          ? 'bg-blue-700 text-white'
-                                          : 'bg-slate-100 text-slate-400 border border-slate-200'
+                                        : isEaNotReady
+                                          ? 'bg-amber-600 text-white'
+                                          : active
+                                            ? 'bg-blue-700 text-white'
+                                            : 'bg-slate-100 text-slate-400 border border-slate-200'
                                     }`}
                                   >
                                     {completed ? <Check className="w-3 h-3" /> : idx + 1}
@@ -1536,14 +1562,16 @@ export function StorePortalView({ onSelectOrder }: StorePortalViewProps) {
                                 </div>
                                 <span
                                   className={`text-xs ${
-                                    active
-                                      ? 'font-semibold text-slate-900'
-                                      : completed
-                                        ? 'font-medium text-emerald-700'
-                                        : 'text-slate-400'
+                                    isEaNotReady
+                                      ? 'font-semibold text-amber-800'
+                                      : active
+                                        ? 'font-semibold text-slate-900'
+                                        : completed
+                                          ? 'font-medium text-emerald-700'
+                                          : 'text-slate-400'
                                   }`}
                                 >
-                                  {step}
+                                  {stepLabel}
                                 </span>
 
                                 {showEvidenceSlot && (
